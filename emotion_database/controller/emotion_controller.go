@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"emotion_database/model"
+	"emotion_database/realtime"
 	"emotion_database/repository"
 	"emotion_database/service"
 
@@ -16,7 +17,10 @@ import (
 	"gorm.io/gorm"
 )
 
-type EmotionHandler struct{ Service service.Emotion }
+type EmotionHandler struct {
+	Service service.Emotion
+	Hub     *realtime.Hub
+}
 
 func failure(c *gin.Context, err error) {
 	switch {
@@ -61,6 +65,7 @@ func (h EmotionHandler) Revoke(c *gin.Context) {
 		failure(c, err)
 		return
 	}
+	h.Hub.Disconnect(uint(id))
 	c.Status(http.StatusNoContent)
 }
 

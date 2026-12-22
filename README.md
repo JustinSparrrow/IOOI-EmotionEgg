@@ -1,8 +1,8 @@
 # IOOI 情绪蛋
 
-[四阶段后端改造方案](docs/backend-roadmap.md) · [智能体架构和六轮演示](docs/agent.md) · [模拟设备与接口说明](#模拟设备与接口说明)
+[四阶段后端改造方案](docs/backend-roadmap.md) · [智能体架构和六轮演示](docs/agent.md) · [设备长连接、日报队列与压测结果](docs/realtime.md) · [模拟设备与接口说明](#模拟设备与接口说明)
 
-当前分支包含第一阶段数据服务和第二阶段陪伴智能体原型。Go 与 PostgreSQL 可独立运行。默认模拟对话与向量模型，工具实际查询数据库。已提供可选的兼容 HTTP 适配器。下图中的 Python 与硬件能力来自 2024 原型，当前无需外部模型服务。
+当前分支包含数据服务、可选陪伴智能体、设备长连接与 Redis 日报队列。Go 与 PostgreSQL 可独立运行。默认模拟对话与向量模型，工具实际查询数据库。已提供可选的兼容 HTTP 适配器。下图中的 Python 与硬件能力来自 2024 原型，当前无需外部模型服务。
 
 面向青少年的情绪陪伴硬件与数据平台。硬件端完成情绪感知与多模态反馈，云端负责数据留存、趋势分析与社区互动，用户通过 Web 端回顾自己的情绪变化。
 
@@ -109,6 +109,10 @@ go run ./cmd/simulator
 
 默认访问 http://localhost:8080。可用 `-url` 指向其他测试服务。每次运行会创建一个随机演示账号，在终端打印登录信息，绑定一台模拟设备，写入最近三天的三条预设记录并重传一次。程序撤销设备后核对记录数和年度趋势。演示账号与记录会保留，建议使用本地开发库。启动上文的静态站点后，在 http://localhost:5500/login.html 登录即可查看。
 
+### WebSocket 与异步日报
+
+在 emotion_database 目录执行 `go run ./cmd/simulator -ws`，模拟设备上报、重连去重和并行识别。设备通过 `GET /api/device/ws` 升级连接，使用设备 Bearer 凭证。Compose 运行内部 Redis，直接运行 Go 时 REDIS_ADDR 为空会暂停消费，保留待处理日报。详见 [消息协议与性能测试](docs/realtime.md)。
+
 ### 智能体演示
 
 在 emotion_database 目录执行 `go run ./cmd/simulator -agent`，可查看六轮模拟对话、跨会话记忆检索、历史回顾和多工具调用。最后一轮用“测验”检索“数学考试”，可验证无相同子串时的模拟语义召回。
@@ -147,6 +151,9 @@ go run ./cmd/simulator
 
 | 方法 | 路径 | 说明 |
 |------|------|------|
+| GET | `/api/devices/:id/status` | 查看本机在线和撤销状态 |
+| GET | `/api/reports/YYYY-MM-DD` | 查看异步日报的状态和情绪计数 |
+| POST | `/api/reports/YYYY-MM-DD/retry` | 重放已失败的本人日报 |
 | POST | `/api/devices` | 创建绑定到当前用户的逻辑设备 |
 | DELETE | `/api/devices/:id` | 撤销本人的设备凭证，保留历史记录 |
 | GET | `/api/emotion/all?date=2025-01-01&page=1&page_size=50` | 交互数组，按时间和 ID 倒序。省略日期查全部日期，每页默认 50，最多 100 |
@@ -164,6 +171,8 @@ go run ./cmd/simulator
 
 ## 验证
 
+在仓库根目录运行 `./scripts/test-backend.ps1 -Load` 自动创建临时 PostgreSQL、Redis，完成 Go 检查、集成测试和并发压测后回收容器。需要 Go、PowerShell 和 Docker。加长测试使用 `-Soak`。手动执行时，Redis 测试需要额外设置 `EGG_TEST_REDIS` 为测试实例的 host:port。
+
 在 emotion_database 目录执行 `go test ./...` 和 `go vet ./...`。未配置 EGG_TEST_DSN 时跳过数据库集成测试。以下 PowerShell 示例使用专用测试数据库，账号需要建 schema 权限。测试在随机命名的 schema 内迁移、写入并清理数据。
 
 ```powershell
@@ -177,6 +186,8 @@ go test -count=1 -v ./router ./service
 .
 ├── emotion_database/          # Go 后端
 │   ├── config/                # 配置加载，统一读取环境变量
+│   ├── realtime/            # 长连接与消息队列
+│   ├── queue/               # Redis 分发与后台消费
 │   ├── provider/            # 可选的对话与向量 HTTP 适配器
 │   ├── agent/               # 模型接口、决策循环、工具与模拟模型
 │   ├── cmd/simulator/        # 模拟设备和预设反馈
@@ -194,7 +205,7 @@ go test -count=1 -v ./router ./service
 │       ├── src/js/            # 页面逻辑，按模块拆分
 │       ├── src/css/
 │       └── *.html
-├── docker-compose.yml         # PostgreSQL + 后端编排
+├── docker-compose.yml         # PostgreSQL + Redis + 后端编排
 ├── .env.example               # 环境变量模板
 └── README.md
 ```
@@ -223,6 +234,7 @@ go test -count=1 -v ./router ./service
 | `sessions`、`messages` | 按用户、设备和会话键隔离短期上下文 |
 | `agent_runs`、`tool_calls` | 智能体回复和工具执行摘要 |
 | `memories` | 用户主动保存的限时记忆 |
+| `daily_reports` | 按用户与日期合并的任务版本、重试状态与情绪统计 |
 | `devices` | 逻辑设备、用户绑定、凭证摘要及撤销状态 |
 | `emotion_interactions` | 每次互动的快照：语音文本、情绪标签、AI 建议、音视频路径、时间戳、所属周 |
 | `community_posts` | 社区帖子：内容、点赞数、作者 |

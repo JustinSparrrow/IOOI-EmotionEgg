@@ -10,6 +10,7 @@ import (
 	"emotion_database/database"
 	"emotion_database/middleware"
 	"emotion_database/provider"
+	"emotion_database/realtime"
 	"emotion_database/repository"
 	"emotion_database/service"
 
@@ -31,7 +32,8 @@ func CORSMiddleware() gin.HandlerFunc {
 	}
 }
 
-func SetupRouter() *gin.Engine {
+func SetupRouter() *gin.Engine { return WithHub(realtime.New()) }
+func WithHub(hub *realtime.Hub) *gin.Engine {
 	r := gin.Default()
 	r.Use(CORSMiddleware())
 
@@ -56,7 +58,7 @@ func SetupRouter() *gin.Engine {
 			embedder = client
 		}
 	}
-	h := controller.EmotionHandler{Service: service.Emotion{Store: repository.Store{DB: database.DB, Embedder: embedder}}}
+	h := controller.EmotionHandler{Hub: hub, Service: service.Emotion{Store: repository.Store{DB: database.DB, Embedder: embedder}}}
 	r.GET("/healthz", func(c *gin.Context) {
 		ctx, cancel := context.WithTimeout(c.Request.Context(), 2*time.Second)
 		defer cancel()
@@ -69,8 +71,10 @@ func SetupRouter() *gin.Engine {
 	})
 	r.POST("/api/emotion/upload", h.Upload)
 	api := r.Group("/api", middleware.AuthMiddleware())
+	engine := agent.Engine{Model: chat, Timeout: 8 * time.Second}
+	r.GET("/api/device/ws", h.Socket(engine))
 	if chat != nil {
-		r.POST("/api/agent/turns", h.Turn(agent.Engine{Model: chat, Timeout: 8 * time.Second}))
+		r.POST("/api/agent/turns", h.Turn(engine))
 	}
 	api.GET("/agent/runs/:id", h.Run)
 	api.GET("/agent/memories", h.Memories)
@@ -80,6 +84,9 @@ func SetupRouter() *gin.Engine {
 	api.POST("/devices", h.Bind)
 	api.DELETE("/devices/:id", h.Revoke)
 	api.GET("/emotion/all", h.History)
+	api.GET("/reports/:date", h.Daily)
+	api.POST("/reports/:date/retry", h.RetryReport)
+	api.GET("/devices/:id/status", h.DeviceStatus)
 	api.GET("/emotion-years", h.Years)
 	api.GET("/emotions/dominant", h.Dominant)
 

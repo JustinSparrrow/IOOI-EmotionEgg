@@ -22,6 +22,13 @@ services:
       retries: 20
       start_period: 5s
 
+  redis:
+    image: redis:7.0-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redisdata:/data
+
   app:
     build:
       context: ./emotion_database
@@ -39,6 +46,8 @@ services:
       DB_NAME: ${DB_NAME:-emotion_app}
       DB_SSLMODE: disable
       SERVER_PORT: 8080
+      REDIS_ADDR: redis:6379
+      QUEUE_KEY: ${QUEUE_KEY:-iooi:daily:v1}
       AGENT_MODE: ${AGENT_MODE:-mock}
       EMBEDDING_MODE: ${EMBEDDING_MODE:-mock}
       MODEL_BASE_URL: ${MODEL_BASE_URL:-}
@@ -54,3 +63,4 @@ services:
 
 volumes:
   pgdata:
+  redisdata:

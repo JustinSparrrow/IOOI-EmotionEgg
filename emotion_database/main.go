@@ -1,40 +1,76 @@
 package main
 
 import (
+	"context"
+	"errors"
 	"log"
 	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
 	"time"
 
 	"emotion_database/config"
 	"emotion_database/database"
+	"emotion_database/queue"
+	"emotion_database/realtime"
+	"emotion_database/repository"
 	"emotion_database/router"
+
+	"github.com/redis/go-redis/v9"
 )
 
 func main() {
-	// 配置必须最先加载，database 与 middleware 都依赖它。
+	if err := run(); err != nil {
+		log.Fatal(err)
+	}
+}
+
+func run() error {
 	cfg := config.Load()
-
 	database.InitDB()
-
-	r := router.SetupRouter()
-
-	// 限制可信代理，避免客户端伪造 X-Forwarded-For 污染日志与限流依据。
+	pool, err := database.DB.DB()
+	if err != nil {
+		return err
+	}
+	defer pool.Close()
+	hub := realtime.New()
+	r := router.WithHub(hub)
 	if err := r.SetTrustedProxies(cfg.Server.TrustedProxies); err != nil {
-		log.Fatalf("设置可信代理失败: %v", err)
+		return err
 	}
-
-	addr := ":" + cfg.Server.Port
-	log.Printf("服务启动于 http://localhost%s", addr)
-
-	// 启动失败必须以非零状态码退出，否则容器与 CI 无法感知异常。
-	server := &http.Server{
-		Addr: addr, Handler: r,
-		ReadHeaderTimeout: 5 * time.Second,
-		ReadTimeout:       15 * time.Second,
-		WriteTimeout:      30 * time.Second,
-		IdleTimeout:       60 * time.Second,
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer cancel()
+	done := make(chan struct{})
+	if cfg.RedisAddr != "" {
+		client := redis.NewClient(&redis.Options{Addr: cfg.RedisAddr, Password: cfg.RedisPassword, DialTimeout: time.Second, ReadTimeout: time.Second, WriteTimeout: time.Second, MaxRetries: -1, ContextTimeoutEnabled: true})
+		defer client.Close()
+		q := &queue.Queue{Redis: client, Key: cfg.QueueKey, Store: repository.Store{DB: database.DB}}
+		go func() { defer close(done); q.Run(ctx, 2) }()
+	} else {
+		log.Print("未设置 REDIS_ADDR，保留待处理日报，暂停队列")
+		close(done)
 	}
-	if err := server.ListenAndServe(); err != nil {
-		log.Fatalf("HTTP 服务启动失败: %v", err)
+	server := &http.Server{Addr: ":" + cfg.Server.Port, Handler: r, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second}
+	stopped := make(chan error, 1)
+	go func() {
+		log.Printf("服务启动于 http://localhost%s", server.Addr)
+		stopped <- server.ListenAndServe()
+	}()
+	select {
+	case err = <-stopped:
+		cancel()
+	case <-ctx.Done():
 	}
+	shutdown, stop := context.WithTimeout(context.Background(), 12*time.Second)
+	defer stop()
+	drain := make(chan error, 1)
+	go func() { drain <- hub.Shutdown(shutdown) }()
+	err = errors.Join(err, server.Shutdown(shutdown), <-drain)
+	select {
+	case <-done:
+	case <-shutdown.Done():
+		return errors.Join(err, shutdown.Err())
+	}
+	return err
 }

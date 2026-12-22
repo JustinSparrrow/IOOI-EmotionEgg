@@ -201,7 +201,7 @@ func TestDeviceAndHistory(t *testing.T) {
 func TestSimulator(t *testing.T) {
 	server := httptest.NewServer(testRouter(t, false))
 	defer server.Close()
-	for _, flags := range [][]string{nil, {"-agent"}} {
+	for _, flags := range [][]string{nil, {"-agent"}, {"-ws"}} {
 		cmd := exec.Command("go", append([]string{"run", "../cmd/simulator", "-url", server.URL}, flags...)...)
 		// 模拟器会输出一次性演示密码，测试日志只保留错误。
 		cmd.Stderr = os.Stderr

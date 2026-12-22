@@ -1,0 +1,38 @@
+name: Go backend
+on:
+  push:
+    paths: ['emotion_database/**', 'docker-compose.yml', '.github/workflows/backend.yml']
+  pull_request:
+    paths: ['emotion_database/**', 'docker-compose.yml', '.github/workflows/backend.yml']
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_PASSWORD: egg_ci
+        ports: ['5432:5432']
+        options: --health-cmd "pg_isready -U postgres" --health-interval 3s --health-retries 20
+      redis:
+        image: redis:7.0-alpine
+        ports: ['6379:6379']
+        options: --health-cmd "redis-cli ping" --health-interval 3s --health-retries 20
+    env:
+      EGG_TEST_DSN: host=127.0.0.1 port=5432 user=postgres password=egg_ci dbname=postgres sslmode=disable
+      EGG_TEST_REDIS: 127.0.0.1:6379
+    defaults:
+      run:
+        working-directory: emotion_database
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: emotion_database/go.mod
+          cache-dependency-path: emotion_database/go.sum
+      - run: go vet ./...
+      - run: go build ./...
+      - run: go test -race -count=1 ./...

@@ -86,6 +86,7 @@ func demoAgent(user, device string, now time.Time) {
 }
 
 func main() {
+	ws := flag.Bool("ws", false, "演示 WebSocket 设备断线重传、并发识别与模拟对话")
 	demo := flag.Bool("agent", false, "使用模拟智能体演示多轮对话和工具调用")
 	flag.Parse()
 	var b [20]byte
@@ -104,6 +105,11 @@ func main() {
 	}
 	call("POST", "/api/devices", login.Token, map[string]string{"name": "Go simulator"}, &device)
 	now := time.Now().In(time.FixedZone("CST", 8*3600))
+	if *ws {
+		demoSocket(login.Token, device.Token, device.ID, now)
+		call("DELETE", fmt.Sprintf("/api/devices/%d", device.ID), login.Token, nil, nil)
+		return
+	}
 	if *demo {
 		demoAgent(login.Token, device.Token, now)
 		call("DELETE", fmt.Sprintf("/api/devices/%d", device.ID), login.Token, nil, nil)

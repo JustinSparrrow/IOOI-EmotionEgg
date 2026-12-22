@@ -14,6 +14,9 @@ import (
 // 约定：业务代码只从这里取配置，不再直接调用 os.Getenv，
 // 这样配置的来源和默认值只有一个地方可以追溯。
 type Config struct {
+	RedisAddr      string
+	RedisPassword  string
+	QueueKey       string
 	EmbeddingMode  string
 	ModelBaseURL   string
 	ModelAPIKey    string
@@ -75,6 +78,7 @@ func Load() *Config {
 	}
 
 	cfg := &Config{
+		RedisAddr: getEnv("REDIS_ADDR", ""), RedisPassword: getEnv("REDIS_PASSWORD", ""), QueueKey: getEnv("QUEUE_KEY", "iooi:daily:v1"),
 		EmbeddingMode:  getEnv("EMBEDDING_MODE", "mock"),
 		ModelBaseURL:   getEnv("MODEL_BASE_URL", ""),
 		ModelAPIKey:    getEnv("MODEL_API_KEY", ""),

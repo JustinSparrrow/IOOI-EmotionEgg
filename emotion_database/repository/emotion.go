@@ -37,12 +37,20 @@ func (s Store) Revoke(ctx context.Context, user, id uint) error {
 // 数据库裁决并发写入。冲突后的新语句可读到先提交的事件。
 func (s Store) Insert(ctx context.Context, event model.EmotionInteraction) (model.EmotionInteraction, bool, error) {
 	db := s.DB.WithContext(ctx)
-	result := db.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "device_id"}, {Name: "event_id"}}, DoNothing: true}).Create(&event)
-	if result.Error != nil || result.RowsAffected > 0 {
-		return event, false, result.Error
+	inserted := false
+	err := db.Transaction(func(tx *gorm.DB) error {
+		result := tx.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "device_id"}, {Name: "event_id"}}, DoNothing: true}).Create(&event)
+		if result.Error != nil || result.RowsAffected == 0 {
+			return result.Error
+		}
+		inserted = true
+		return schedule(tx, event)
+	})
+	if err != nil || inserted {
+		return event, false, err
 	}
 	var previous model.EmotionInteraction
-	err := db.Where("device_id = ? AND event_id = ?", *event.DeviceID, *event.EventID).Take(&previous).Error
+	err = db.Where("device_id = ? AND event_id = ?", *event.DeviceID, *event.EventID).Take(&previous).Error
 	return previous, true, err
 }
 

@@ -35,6 +35,12 @@ func InitDB() {
 	if err := Migrate(db); err != nil {
 		log.Fatal("数据库迁移失败: ", err)
 	}
+	pool, err := db.DB()
+	if err != nil {
+		log.Fatal(err)
+	}
+	pool.SetMaxOpenConns(24)
+	pool.SetMaxIdleConns(8)
 	DB = db
 	fmt.Printf("数据库已连接并完成迁移: %s@%s:%s/%s\n", cfg.DB.User, cfg.DB.Host, cfg.DB.Port, cfg.DB.Name)
 }
@@ -42,7 +48,7 @@ func InitDB() {
 func Migrate(db *gorm.DB) error {
 	return db.AutoMigrate(
 		&model.Device{}, &model.Session{}, &model.AgentRun{}, &model.Message{}, &model.ToolCall{}, &model.Memory{},
-		&model.User{},
+		&model.User{}, &model.DailyReport{},
 		&model.EmotionInteraction{},
 		&model.CommunityPost{},
 		&model.Comment{},

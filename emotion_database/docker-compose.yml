@@ -1,3 +1,5 @@
+name: iooi-emotionegg-2025-jsjds
+
 services:
   db:
     image: postgres:16-alpine
@@ -31,7 +33,7 @@ services:
 
   app:
     build:
-      context: ./emotion_database
+      context: .
     container_name: emotion-egg-api
     restart: unless-stopped
     depends_on:

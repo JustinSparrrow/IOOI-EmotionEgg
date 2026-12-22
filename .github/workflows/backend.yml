@@ -1,9 +1,9 @@
 name: Go backend
 on:
   push:
-    paths: ['emotion_database/**', 'docker-compose.yml', '.github/workflows/backend.yml']
+    paths: ['emotion_database/**', '.github/workflows/backend.yml']
   pull_request:
-    paths: ['emotion_database/**', 'docker-compose.yml', '.github/workflows/backend.yml']
+    paths: ['emotion_database/**', '.github/workflows/backend.yml']
 permissions:
   contents: read
 jobs:

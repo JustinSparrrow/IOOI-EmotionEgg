@@ -9,3 +9,7 @@
 coverage.out
 Dockerfile
 .dockerignore
+.idea/
+docs/
+scripts/
+docker-compose.yml

@@ -4,17 +4,16 @@ Go 服务与 PostgreSQL 独立承担数据读写。Redis 用于分发日报任�
 
 ## 快速演示
 
-先按 [README](../README.md) 配置根目录 .env，保持 AGENT_MODE=mock 和 EMBEDDING_MODE=mock。在仓库根目录执行以下命令。
+先按 [README](../README.md) 配置后端目录的 .env，保持 AGENT_MODE=mock 和 EMBEDDING_MODE=mock。在后端目录执行以下命令。
 
 ```powershell
 docker compose up -d --build
-cd emotion_database
 go run ./cmd/simulator -ws
 ```
 
 模拟器注册独立账号并绑定设备，发送一次上报，重连后用相同编号和原始时间重传，校验服务端复用了同一个记录 ID。之后发送模拟语音样本，打印已有智能体回复与日报状态，最后撤销设备。日报在后台生成，第一次查询可能返回 pending。
 
-Compose 使用独立的内部 Redis 及 AOF 卷，不占用宿主机的 6379。直接运行 Go 程序时可在 emotion_database/.env 设置 REDIS_ADDR、REDIS_PASSWORD 和 QUEUE_KEY。地址为空会停用消费者，保留 PostgreSQL 中的待处理记录。不同环境共用 Redis 时请使用不同的 QUEUE_KEY。
+Compose 使用独立的内部 Redis 及 AOF 卷，不占用宿主机的 6379。直接运行 Go 程序时可在 .env 设置 REDIS_ADDR、REDIS_PASSWORD 和 QUEUE_KEY。地址为空会停用消费者，保留 PostgreSQL 中的待处理记录。不同环境共用 Redis 时请使用不同的 QUEUE_KEY。
 
 ## WebSocket 协议
 
@@ -40,8 +39,8 @@ Compose 使用独立的内部 Redis 及 AOF 卷，不占用宿主机的 6379。�
 
 - 成功返回 type=ack，带原 event_id 和 data。上报 data 含 id、duplicate，对话 data 包含 run_id、reply、asset_id 等字段。断线未收到确认时，设备应保留原事件，使用相同编号、时间、会话和内容重试。设备负责重连和离线缓存。
 - 失败返回 type=error 和 error。busy、retry 可退避重试，in_progress 表示当前连接已在处理该编号，conflict 表示编号已用于不同内容。取消成功会返回 cancelled，已结束的任务返回 not_pending。取消只中断仍在处理的工作，不回滚已提交的记录。
-- [连接管理器](../emotion_database/realtime/hub.go) 将读取、业务处理、写入分开。同一进程内同设备的新连接替换旧连接，旧连接退出不会移除新连接。每个连接串行执行业务，待执行上限 8 条，待发送上限 16 条。发送缓冲耗尽或单次写超过 5 秒会关闭连接。每 15 秒发送协议 Ping，45 秒未收到协议 Pong 会断开。自定义 JSON ping 不替代协议 Pong。
-- [模拟识别](../emotion_database/service/perception.go) 最多同时接收 16 个识别任务，使用 errgroup 并行等待转录与情绪结果。转录失败终止该轮，缺失或无效情绪回退 neutral。不会读取麦克风，也不发送音频。
+- [连接管理器](../realtime/hub.go) 将读取、业务处理、写入分开。同一进程内同设备的新连接替换旧连接，旧连接退出不会移除新连接。每个连接串行执行业务，待执行上限 8 条，待发送上限 16 条。发送缓冲耗尽或单次写超过 5 秒会关闭连接。每 15 秒发送协议 Ping，45 秒未收到协议 Pong 会断开。自定义 JSON ping 不替代协议 Pong。
+- [模拟识别](../service/perception.go) 最多同时接收 16 个识别任务，使用 errgroup 并行等待转录与情绪结果。转录失败终止该轮，缺失或无效情绪回退 neutral。不会读取麦克风，也不发送音频。
 - 用户用 JWT 查询 `GET /api/devices/:id/status` 获取 online 和 revoked。撤销凭证会断开本机已有连接。连接表只在单个 Go 进程内共享，跨实例在线状态与跨节点踢线仍需额外协调。
 
 ## Redis 日报队列
@@ -60,9 +59,9 @@ flowchart LR
     I -->|否| E
 ```
 
-1. [写入路径](../emotion_database/repository/emotion.go) 同时保存事件与日报任务。重复事件不会递增版本。按用户和自然日合并任务，避免每条交互都生成一个队列项。
-2. [分发器](../emotion_database/queue/queue.go) 每 250 ms 扫描最多 128 条到期任务，通过 SKIP LOCKED 领取并设置 10 秒可见性期限。Redis 使用 ZADD NX 去重和 ZPOPMIN 原子领取，不存对话内容、用户令牌或模型输入。
-3. [消费者](../emotion_database/repository/report.go) 从 PostgreSQL 重算当天全部记录，以版本条件写回。遇到更新的版本会重新安排计算。Redis 中断、发布失败或领取后进程退出时，未完成版本在期限后重新投递。这里保证的是可重复投递和幂等写回，计算可能重复执行。
+1. [写入路径](../repository/emotion.go) 同时保存事件与日报任务。重复事件不会递增版本。按用户和自然日合并任务，避免每条交互都生成一个队列项。
+2. [分发器](../queue/queue.go) 每 250 ms 扫描最多 128 条到期任务，通过 SKIP LOCKED 领取并设置 10 秒可见性期限。Redis 使用 ZADD NX 去重和 ZPOPMIN 原子领取，不存对话内容、用户令牌或模型输入。
+3. [消费者](../repository/report.go) 从 PostgreSQL 重算当天全部记录，以版本条件写回。遇到更新的版本会重新安排计算。Redis 中断、发布失败或领取后进程退出时，未完成版本在期限后重新投递。这里保证的是可重复投递和幂等写回，计算可能重复执行。
 4. 计算错误按 1、2、4、8 秒退避，累计 5 次进入 failed。处理期间数据库完全不可用等无法记录失败的情况依靠可见性期限恢复。Redis 的连接错误不计入单个日报的失败次数。
 5. 用户通过 `GET /api/reports/YYYY-MM-DD` 查看本人的日报，status 为 pending、ready 或 failed。只有 ready 对应最新版本。可通过 `POST /api/reports/YYYY-MM-DD/retry` 重放本人的 failed 任务。已有历史数据不会自动全库回填，同日有新上报时会纳入统计。
 
@@ -78,7 +77,7 @@ flowchart LR
 ./scripts/test-backend.ps1 -Soak
 ```
 
-- 默认执行 go vet、go build 和集成测试。-Race 可选，需要支持 Go 竞态检测的 C 工具链。仓库提供 [Linux CI](../.github/workflows/backend.yml)。
+- 默认执行 go vet、go build 和集成测试。-Race 可选，需要支持 Go 竞态检测的 C 工具链。仓库提供 [Linux CI](../../.github/workflows/backend.yml)。
 - -Load 每连接 24 次，-Soak 每连接 240 次。两者均运行 1、8、32 个连接的上传和模拟对话，并另外测量识别的串并行耗时。
 - 也可在 emotion_database 下设置 EGG_TEST_DSN 和 EGG_TEST_REDIS，执行 `go test -count=1 ./...`。并发测试还需 EGG_LOAD=1，加长版再设 EGG_SOAK=1。未配置时相应测试会跳过。
 

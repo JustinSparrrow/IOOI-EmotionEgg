@@ -9,7 +9,7 @@ function Invoke-EggGo {
     & go @args
     if ($LASTEXITCODE -ne 0) { throw 'Go check failed' }
 }
-Push-Location (Join-Path $PSScriptRoot '../emotion_database')
+Push-Location (Join-Path $PSScriptRoot '..')
 $pg = $null
 $redis = $null
 try {

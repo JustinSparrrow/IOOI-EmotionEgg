@@ -1,0 +1,2 @@
+# This branch uses only the Python standard library for the optional static file server.
+# Backend dependencies are managed in emotion_database/go.mod.

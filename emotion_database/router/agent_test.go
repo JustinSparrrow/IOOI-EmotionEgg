@@ -77,6 +77,9 @@ func TestAgentTurns(t *testing.T) {
 	if got := call("POST", turns, da, body(3, "new", "我好烦"), 200); !strings.Contains(got, "数学考试") || !strings.Contains(got, "search_memory") {
 		t.Fatal(got)
 	}
+	if got := call("POST", turns, da, strings.Replace(body(25, "semantic", "你记得测验吗？"), "12:25", "12:03", 1), 200); !strings.Contains(got, "数学考试") || !strings.Contains(got, "search_memory") {
+		t.Fatal(got)
+	}
 	if got := call("POST", turns, da, body(4, "new", "不是，是和朋友吵架了"), 200); strings.Contains(got, "数学考试") {
 		t.Fatal(got)
 	}
@@ -118,7 +121,7 @@ func TestAgentTurns(t *testing.T) {
 		}
 		run = got
 	}
-	if field(run, "steps") != "3" || !strings.Contains(run, "get_emotion_trend") || !strings.Contains(run, "list_feedback_assets") || !strings.Contains(run, "11 次互动") {
+	if field(run, "steps") != "3" || !strings.Contains(run, "get_emotion_trend") || !strings.Contains(run, "list_feedback_assets") || !strings.Contains(run, "12 次互动") {
 		t.Fatal(run)
 	}
 	path = "/api/agent/runs/" + field(run, "run_id")

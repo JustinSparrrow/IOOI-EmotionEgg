@@ -3,11 +3,13 @@ package model
 import "time"
 
 type Session struct {
-	ID         uint
-	UserID     uint   `gorm:"not null;uniqueIndex:idx_session_owner"`
-	DeviceID   uint   `gorm:"not null;uniqueIndex:idx_session_owner"`
-	SessionKey string `gorm:"not null;uniqueIndex:idx_session_owner"`
-	CreatedAt  time.Time
+	LeaseVersion int64 `gorm:"not null;default:0"`
+	LeaseUntil   *time.Time
+	ID           uint
+	UserID       uint   `gorm:"not null;uniqueIndex:idx_session_owner"`
+	DeviceID     uint   `gorm:"not null;uniqueIndex:idx_session_owner"`
+	SessionKey   string `gorm:"not null;uniqueIndex:idx_session_owner"`
+	CreatedAt    time.Time
 }
 
 type Message struct {
@@ -45,6 +47,8 @@ type ToolCall struct {
 }
 
 type Memory struct {
+	Vector        []float32 `json:"-" gorm:"serializer:json;type:jsonb"`
+	Space         string    `json:"-"`
 	ID            uint      `json:"id"`
 	UserID        uint      `json:"-" gorm:"not null;index"`
 	InteractionID uint      `json:"interaction_id"`

@@ -6,7 +6,6 @@ import (
 
 	"emotion_database/agent"
 	"emotion_database/model"
-	"emotion_database/repository"
 )
 
 // Turn commits before inference so that a failed run never loses the input.
@@ -20,8 +19,16 @@ func (s Emotion) Turn(ctx context.Context, d model.Device, key string, event Eve
 	if err != nil {
 		return model.AgentRun{}, err
 	}
-	return s.Store.WithSession(ctx, d, id, func(reader repository.Reader, history []agent.Message) agent.Result {
-		e := reader.Event
-		return engine.Run(ctx, agent.Input{Text: e.Text, Emotion: e.EmotionLabel, History: history}, agent.Tools(reader))
-	})
+	turn, prior, err := s.Store.ClaimTurn(ctx, d, id)
+	if err != nil {
+		return model.AgentRun{}, err
+	}
+	if prior != nil {
+		return *prior, nil
+	}
+	defer turn.Release()
+	// No transaction or dedicated connection is held across model calls.
+	e := turn.Event
+	result := engine.Run(ctx, agent.Input{Text: e.Text, Emotion: e.EmotionLabel, History: turn.History}, agent.Tools(turn.Reader))
+	return turn.Complete(ctx, result)
 }

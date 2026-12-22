@@ -61,6 +61,7 @@ func demoAgent(user, device string, now time.Time) {
 		{"today", "不是考试，是和朋友吵架了。", "angry"},
 		{"today", "上次说了什么？", "neutral"},
 		{"today", "最近的情绪趋势如何？也看看动画。", "happy"},
+		{"review", "你记得测验吗？", "neutral"},
 	}
 	for i, sample := range samples {
 		at := now.Add(time.Duration(i-len(samples)) * time.Minute)

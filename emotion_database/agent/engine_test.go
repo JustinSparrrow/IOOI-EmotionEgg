@@ -14,7 +14,9 @@ type modelFunc func(context.Context, Input) (Decision, error)
 func (f modelFunc) Next(ctx context.Context, in Input) (Decision, error) { return f(ctx, in) }
 
 func TestGuardrails(t *testing.T) {
-	call := func(name, args string) Decision { return Decision{Call: &Call{name, json.RawMessage(args)}} }
+	call := func(name, args string) Decision {
+		return Decision{Call: &Call{Name: name, Arguments: json.RawMessage(args)}}
+	}
 	for _, tc := range []struct {
 		reason   string
 		decision Decision
@@ -57,7 +59,7 @@ func TestObservationFeedsDecision(t *testing.T) {
 			t.Fatal("missing tool metadata or budget")
 		}
 		if steps == 1 {
-			return Decision{Call: &Call{"list_feedback_assets", json.RawMessage("{}")}}, nil
+			return Decision{Call: &Call{Name: "list_feedback_assets", Arguments: json.RawMessage("{}")}}, nil
 		}
 		if len(in.Observations) != 1 || !strings.Contains(string(in.Observations[0].Data), "happy_wave") {
 			t.Fatal(in)

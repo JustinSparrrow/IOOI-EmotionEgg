@@ -14,10 +14,15 @@ import (
 // 约定：业务代码只从这里取配置，不再直接调用 os.Getenv，
 // 这样配置的来源和默认值只有一个地方可以追溯。
 type Config struct {
-	AgentMode string
-	DB        DBConfig
-	Server    ServerConfig
-	JWT       JWTConfig
+	EmbeddingMode  string
+	ModelBaseURL   string
+	ModelAPIKey    string
+	ChatModel      string
+	EmbeddingModel string
+	AgentMode      string
+	DB             DBConfig
+	Server         ServerConfig
+	JWT            JWTConfig
 }
 
 // DBConfig 数据库连接参数。
@@ -70,7 +75,12 @@ func Load() *Config {
 	}
 
 	cfg := &Config{
-		AgentMode: getEnv("AGENT_MODE", "mock"),
+		EmbeddingMode:  getEnv("EMBEDDING_MODE", "mock"),
+		ModelBaseURL:   getEnv("MODEL_BASE_URL", ""),
+		ModelAPIKey:    getEnv("MODEL_API_KEY", ""),
+		ChatModel:      getEnv("CHAT_MODEL", ""),
+		EmbeddingModel: getEnv("EMBEDDING_MODEL", ""),
+		AgentMode:      getEnv("AGENT_MODE", "mock"),
 		DB: DBConfig{
 			Host:     getEnv("DB_HOST", "localhost"),
 			Port:     getEnv("DB_PORT", "5432"),
@@ -97,8 +107,13 @@ func Load() *Config {
 		log.Fatal("[config] JWT_SECRET 未设置或仍为模板占位值，拒绝启动。生成命令: openssl rand -base64 32")
 	}
 
-	if cfg.AgentMode != "mock" && cfg.AgentMode != "off" {
-		log.Fatal("AGENT_MODE 必须为 mock 或 off")
+	for _, mode := range []string{cfg.AgentMode, cfg.EmbeddingMode} {
+		if mode != "mock" && mode != "off" && mode != "compatible" {
+			log.Fatal("模型模式必须为 mock、compatible 或 off")
+		}
+	}
+	if (cfg.AgentMode == "compatible" && cfg.ChatModel == "") || (cfg.EmbeddingMode == "compatible" && cfg.EmbeddingModel == "") {
+		log.Fatal("启用外部模型时必须设置对应的 CHAT_MODEL 或 EMBEDDING_MODEL")
 	}
 	current = cfg
 	return cfg

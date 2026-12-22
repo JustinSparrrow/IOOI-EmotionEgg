@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"emotion_database/model"
+	"emotion_database/repository"
 	"emotion_database/service"
 
 	"github.com/gin-gonic/gin"
@@ -19,6 +20,9 @@ type EmotionHandler struct{ Service service.Emotion }
 
 func failure(c *gin.Context, err error) {
 	switch {
+	case errors.Is(err, repository.ErrLeaseLost), errors.Is(err, context.DeadlineExceeded):
+		c.Header("Retry-After", "1")
+		c.JSON(503, gin.H{"error": "处理超时，请用原事件编号重试"})
 	case errors.Is(err, service.ErrInvalid):
 		c.JSON(400, gin.H{"error": service.ErrInvalid.Error()})
 	case errors.Is(err, service.ErrConflict):

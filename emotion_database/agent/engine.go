@@ -33,6 +33,7 @@ type Spec struct {
 	Parameters  json.RawMessage `json:"parameters"`
 }
 type Call struct {
+	ID        string `json:"id,omitempty"`
 	Name      string
 	Arguments json.RawMessage
 }

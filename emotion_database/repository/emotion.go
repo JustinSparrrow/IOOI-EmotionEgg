@@ -4,13 +4,17 @@ import (
 	"context"
 	"time"
 
+	"emotion_database/agent"
 	"emotion_database/model"
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
 
-type Store struct{ DB *gorm.DB }
+type Store struct {
+	DB       *gorm.DB
+	Embedder agent.Embedder
+}
 
 func (s Store) CreateDevice(ctx context.Context, d *model.Device) error {
 	return s.DB.WithContext(ctx).Create(d).Error

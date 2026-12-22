@@ -1,8 +1,8 @@
 # IOOI 情绪蛋
 
-[四阶段后端改造方案](docs/backend-roadmap.md) · [智能体架构和五轮演示](docs/agent.md) · [模拟设备与接口说明](#模拟设备与接口说明)
+[四阶段后端改造方案](docs/backend-roadmap.md) · [智能体架构和六轮演示](docs/agent.md) · [模拟设备与接口说明](#模拟设备与接口说明)
 
-当前分支包含第一阶段数据服务和第二阶段陪伴智能体原型。Go 与 PostgreSQL 可独立运行。默认使用本地规则模拟模型决策，工具实际查询数据库。下图中的 Python 与硬件能力来自 2024 原型，当前无需外部模型服务。
+当前分支包含第一阶段数据服务和第二阶段陪伴智能体原型。Go 与 PostgreSQL 可独立运行。默认模拟对话与向量模型，工具实际查询数据库。已提供可选的兼容 HTTP 适配器。下图中的 Python 与硬件能力来自 2024 原型，当前无需外部模型服务。
 
 面向青少年的情绪陪伴硬件与数据平台。硬件端完成情绪感知与多模态反馈，云端负责数据留存、趋势分析与社区互动，用户通过 Web 端回顾自己的情绪变化。
 
@@ -111,7 +111,7 @@ go run ./cmd/simulator
 
 ### 智能体演示
 
-在 emotion_database 目录执行 `go run ./cmd/simulator -agent`，可查看五轮模拟对话、跨会话记忆检索、历史回顾和多工具调用。
+在 emotion_database 目录执行 `go run ./cmd/simulator -agent`，可查看六轮模拟对话、跨会话记忆检索、历史回顾和多工具调用。最后一轮用“测验”检索“数学考试”，可验证无相同子串时的模拟语义召回。
 
 设备通过 `POST /api/agent/turns` 发起对话。用户可查询运行记录，主动保存、暂停或删除长期记忆。详情见 [第二阶段接口与架构](docs/agent.md)。设置 `AGENT_MODE=off` 并重启可关闭对话入口，基础上报和看板继续工作。更新 Compose 部署时需重新构建应用镜像。
 
@@ -177,6 +177,7 @@ go test -count=1 -v ./router ./service
 .
 ├── emotion_database/          # Go 后端
 │   ├── config/                # 配置加载，统一读取环境变量
+│   ├── provider/            # 可选的对话与向量 HTTP 适配器
 │   ├── agent/               # 模型接口、决策循环、工具与模拟模型
 │   ├── cmd/simulator/        # 模拟设备和预设反馈
 │   ├── service/              # 设备、事件与时间区间规则

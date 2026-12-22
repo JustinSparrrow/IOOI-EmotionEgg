@@ -9,6 +9,7 @@ import (
 	"emotion_database/controller"
 	"emotion_database/database"
 	"emotion_database/middleware"
+	"emotion_database/provider"
 	"emotion_database/repository"
 	"emotion_database/service"
 
@@ -34,7 +35,28 @@ func SetupRouter() *gin.Engine {
 	r := gin.Default()
 	r.Use(CORSMiddleware())
 
-	h := controller.EmotionHandler{Service: service.Emotion{Store: repository.Store{DB: database.DB}}}
+	cfg := config.Get()
+	var embedder agent.Embedder
+	var chat agent.Model
+	if cfg.AgentMode == "mock" {
+		chat = agent.MockModel{}
+	}
+	if cfg.EmbeddingMode == "mock" {
+		embedder = agent.MockEmbedder{}
+	}
+	if cfg.AgentMode == "compatible" || cfg.EmbeddingMode == "compatible" {
+		client, err := provider.New(cfg.ModelBaseURL, cfg.ModelAPIKey, cfg.ChatModel, cfg.EmbeddingModel)
+		if err != nil {
+			panic(err)
+		}
+		if cfg.AgentMode == "compatible" {
+			chat = client
+		}
+		if cfg.EmbeddingMode == "compatible" {
+			embedder = client
+		}
+	}
+	h := controller.EmotionHandler{Service: service.Emotion{Store: repository.Store{DB: database.DB, Embedder: embedder}}}
 	r.GET("/healthz", func(c *gin.Context) {
 		ctx, cancel := context.WithTimeout(c.Request.Context(), 2*time.Second)
 		defer cancel()
@@ -47,8 +69,8 @@ func SetupRouter() *gin.Engine {
 	})
 	r.POST("/api/emotion/upload", h.Upload)
 	api := r.Group("/api", middleware.AuthMiddleware())
-	if config.Get().AgentMode == "mock" {
-		r.POST("/api/agent/turns", h.Turn(agent.Engine{Model: agent.MockModel{}, Timeout: 3 * time.Second}))
+	if chat != nil {
+		r.POST("/api/agent/turns", h.Turn(agent.Engine{Model: chat, Timeout: 8 * time.Second}))
 	}
 	api.GET("/agent/runs/:id", h.Run)
 	api.GET("/agent/memories", h.Memories)

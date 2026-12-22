@@ -71,6 +71,7 @@ func testRouter(t *testing.T, legacy bool) *gin.Engine {
 	}
 	database.DB = db
 	t.Setenv("AGENT_MODE", "mock")
+	t.Setenv("EMBEDDING_MODE", "mock")
 	t.Setenv("JWT_SECRET", "temporary-integration-test-signing-secret")
 	config.Load()
 	gin.SetMode(gin.TestMode)

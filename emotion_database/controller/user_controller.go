@@ -1,15 +1,19 @@
 package controller
 
 import (
-	"emotion_database/config"
-	"emotion_database/database"
-	"emotion_database/model"
-	"github.com/golang-jwt/jwt/v5"
+	"errors"
 	"net/http"
 	"time"
 
+	"emotion_database/config"
+	"emotion_database/database"
+	"emotion_database/model"
+
 	"github.com/gin-gonic/gin"
+	"github.com/golang-jwt/jwt/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"golang.org/x/crypto/bcrypt"
+	"gorm.io/gorm"
 )
 
 type RegisterInput struct {
@@ -38,9 +42,14 @@ func Register(c *gin.Context) {
 		Password: string(hashedPassword),
 	}
 
-	result := database.DB.Create(&user)
+	result := database.DB.WithContext(c.Request.Context()).Create(&user)
 	if result.Error != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": result.Error.Error()})
+		var pgErr *pgconn.PgError
+		if errors.As(result.Error, &pgErr) && pgErr.Code == "23505" {
+			c.JSON(409, gin.H{"error": "用户名已存在"})
+			return
+		}
+		c.JSON(500, gin.H{"error": "注册失败"})
 		return
 	}
 
@@ -60,7 +69,11 @@ func Login(c *gin.Context) {
 	}
 
 	var user model.User
-	if err := database.DB.Where("username = ?", input.Username).First(&user).Error; err != nil {
+	if err := database.DB.WithContext(c.Request.Context()).Where("username = ?", input.Username).First(&user).Error; err != nil {
+		if !errors.Is(err, gorm.ErrRecordNotFound) {
+			c.JSON(500, gin.H{"error": "登录失败"})
+			return
+		}
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "Invalid username or password"})
 		return
 	}
@@ -87,7 +100,7 @@ func Login(c *gin.Context) {
 }
 
 func UpdateProfile(c *gin.Context) {
-	userID := c.MustGet("user_id").(float64)
+	userID := c.GetUint("user_id")
 
 	var input struct {
 		Signature string `json:"signature"`
@@ -99,7 +112,7 @@ func UpdateProfile(c *gin.Context) {
 	}
 
 	var user model.User
-	if err := database.DB.First(&user, uint(userID)).Error; err != nil {
+	if err := database.DB.WithContext(c.Request.Context()).First(&user, userID).Error; err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "User not found"})
 		return
 	}
@@ -108,7 +121,7 @@ func UpdateProfile(c *gin.Context) {
 	user.Signature = input.Signature
 	user.Avatar = input.Avatar
 
-	if err := database.DB.Save(&user).Error; err != nil {
+	if err := database.DB.WithContext(c.Request.Context()).Save(&user).Error; err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to update profile"})
 		return
 	}
@@ -117,44 +130,25 @@ func UpdateProfile(c *gin.Context) {
 }
 
 func GetProfile(c *gin.Context) {
-	userID := c.MustGet("user_id").(float64)
+	userID := c.GetUint("user_id")
 
 	var user model.User
-	if err := database.DB.First(&user, uint(userID)).Error; err != nil {
+	if err := database.DB.WithContext(c.Request.Context()).First(&user, userID).Error; err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "User not found"})
 		return
 	}
 
 	var count int64
-	database.DB.Model(&model.EmotionInteraction{}).Where("user_id = ?", uint(userID)).Count(&count)
-
-	c.JSON(http.StatusOK, gin.H{
-		"username":  user.Username,
-		"signature": user.Signature,
-		"email": user.Email,
-		"avatar":    user.Avatar,
-		"log_count": count,
-	})
-}
-
-func GetLatestInteraction(c *gin.Context) {
-	userID := c.MustGet("user_id").(float64)
-
-	var interaction model.EmotionInteraction
-	if err := database.DB.
-		Where("user_id = ?", uint(userID)).
-		Order("timestamp DESC").
-		First(&interaction).Error; err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "No interaction found"})
+	if err := database.DB.WithContext(c.Request.Context()).Model(&model.EmotionInteraction{}).Where("user_id = ?", userID).Count(&count).Error; err != nil {
+		c.JSON(500, gin.H{"error": "读取记录数失败"})
 		return
 	}
 
 	c.JSON(http.StatusOK, gin.H{
-		"text":          interaction.Text,
-		"audio_path":    interaction.AudioPath,
-		"video_path":    interaction.VideoPath,
-		"emotion_label": interaction.EmotionLabel,
-		"suggestion":    interaction.Suggestion,
-		"timestamp":     interaction.Timestamp,
+		"username":  user.Username,
+		"signature": user.Signature,
+		"email":     user.Email,
+		"avatar":    user.Avatar,
+		"log_count": count,
 	})
 }

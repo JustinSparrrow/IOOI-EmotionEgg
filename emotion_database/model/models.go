@@ -12,17 +12,29 @@ type User struct {
 	Avatar    string // Added Avatar field
 }
 
+type Device struct {
+	ID        uint `gorm:"primaryKey"`
+	UserID    uint `gorm:"not null;index"`
+	Name      string
+	TokenHash string `gorm:"unique;not null" json:"-"`
+	CreatedAt time.Time
+	RevokedAt *time.Time
+}
+
 type EmotionInteraction struct {
-	ID           uint      `gorm:"primaryKey"`
-	UserID       uint      `gorm:"not null"`
-	Text         string    // 用户说的话
-	VideoPath    string    // 情绪小人视频
-	AudioPath    string    // 系统生成音频
-	EmotionLabel string    // 情绪标签（如 joy, sad, angry）
-	Suggestion   string    // AI agent 提议
-	NetworkState string    // 网络状态（例如 "wifi", "4g", "offline"）
-	Timestamp    time.Time `gorm:"autoCreateTime"`
-	WeekInMonth  int       // 属于该月的第几周
+	DeviceID     *uint      `gorm:"uniqueIndex:idx_device_event" json:"device_id,omitempty"`
+	EventID      *string    `gorm:"uniqueIndex:idx_device_event" json:"event_id,omitempty"`
+	ReceivedAt   *time.Time `json:"received_at,omitempty"`
+	ID           uint       `gorm:"primaryKey" json:"id"`
+	UserID       uint       `gorm:"not null;index:idx_user_time" json:"-"`
+	Text         string     `json:"text"`
+	VideoPath    string     `json:"video_path"`
+	AudioPath    string     `json:"audio_path"`
+	EmotionLabel string     `json:"emotion_label"`
+	Suggestion   string     `json:"suggestion"`
+	NetworkState string     `json:"network_state"`
+	Timestamp    time.Time  `gorm:"autoCreateTime;index:idx_user_time,sort:desc" json:"timestamp"`
+	WeekInMonth  int        `json:"-"` // 兼容旧表，查询按发生时间计算
 }
 
 type CommunityPost struct {
@@ -40,15 +52,4 @@ type Comment struct {
 	AuthorID  uint      `gorm:"not null"`       // 评论者
 	Content   string    `gorm:"type:text"`      // 评论内容
 	CreatedAt time.Time `gorm:"autoCreateTime"` // 评论时间
-}
-
-// CalcWeekInMonth returns the week number (1-based) of the given time in its month.
-func CalcWeekInMonth(t time.Time) int {
-	day := t.Day()
-	weekday := int(t.Weekday())
-	if weekday == 0 {
-		weekday = 7 // make Sunday = 7
-	}
-	// Calculate which week the date falls in
-	return (day+weekday-1)/7 + 1
 }

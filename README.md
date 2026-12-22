@@ -1,5 +1,9 @@
 # IOOI 情绪蛋
 
+[四阶段后端改造方案](docs/backend-roadmap.md) · [模拟设备与接口说明](#模拟设备与接口说明)
+
+当前分支实现第一阶段。Go 与 PostgreSQL 可独立运行，模拟器提供固定的情绪标签和建议。下图中的 Python 与硬件能力来自 2024 原型，当前分支没有调用模型。
+
 面向青少年的情绪陪伴硬件与数据平台。硬件端完成情绪感知与多模态反馈，云端负责数据留存、趋势分析与社区互动，用户通过 Web 端回顾自己的情绪变化。
 
 > 本项目为竞赛作品，曾获 2024 中美青年创客大赛中美赛区二等奖、厦门赛区一等奖，并参加 2024 海峡两岸信息创新创业大赛。
@@ -37,7 +41,7 @@
 | Web 框架 | Gin | 路由与中间件模型清晰，生态成熟 |
 | ORM | GORM | 模型定义即表结构，开发期迭代快 |
 | 数据库 | PostgreSQL | 需要窗口函数与 `mode()` 聚合来完成情绪众数统计 |
-| 认证 | JWT (HS256) | 无状态，设备与浏览器端可共用一套鉴权模型 |
+| 认证 | JWT (HS256) | 无状态，用于用户登录，设备使用独立随机凭证 |
 | 密码存储 | bcrypt | 自带盐值与计算成本，抗彩虹表与暴力破解 |
 | 前端 | 原生 HTML + ES Module + Tailwind | 页面规模小，引入构建链的收益低于维护成本 |
 | 部署 | Docker Compose | 一条命令拉起数据库与应用，降低他人复现成本 |
@@ -64,7 +68,7 @@ openssl rand -base64 32
 docker compose up -d --build
 
 # 4. 确认服务已就绪
-curl http://localhost:8080/api/emotion-years
+curl http://localhost:8080/healthz
 ```
 
 停止服务：`docker compose down`
@@ -94,32 +98,72 @@ python -m http.server 5500
 
 ---
 
-## 接口一览
+## 模拟设备与接口说明
+
+后端启动后，在仓库根目录打开另一个终端执行以下命令。需要本机 Go 1.23.2 或更高版本。
+
+```sh
+cd emotion_database
+go run ./cmd/simulator
+```
+
+默认访问 http://localhost:8080。可用 `-url` 指向其他测试服务。每次运行会创建一个随机演示账号，在终端打印登录信息，绑定一台模拟设备，写入最近三天的三条预设记录并重传一次。程序撤销设备后核对记录数和年度趋势。演示账号与记录会保留，建议使用本地开发库。启动上文的静态站点后，在 http://localhost:5500/login.html 登录即可查看。
 
 ### 公开接口
 
 | 方法 | 路径 | 说明 |
 |------|------|------|
-| POST | `/user/register` | 用户注册 |
-| POST | `/user/login` | 用户登录，返回 JWT |
-| POST | `/api/emotion/upload` | 设备上报一次情绪互动记录 |
-| GET | `/api/emotion/all` | 查询指定用户的全部情绪记录 |
-| GET | `/api/emotion-years` | 查询该用户有记录的年份 |
-| GET | `/api/emotions/dominant` | 按 年/月/周/日 维度返回情绪众数趋势 |
+| GET | `/healthz` | 检查数据库连通性，正常返回 200 |
+| POST | `/user/register` | 注册，用户名重复返回 409 |
+| POST | `/user/login` | 登录，返回 JWT |
 
-### 需鉴权接口
+### 设备上报
 
-请求头需携带 `Authorization: Bearer <token>`。
+先用用户 JWT 调用 `POST /api/devices`，请求体为 `{"name":"我的情绪蛋"}`。201 响应包含 device_id 和仅返回一次的 device_token。保存两者，撤销时需要编号。
+
+上报使用 `POST /api/emotion/upload`，携带 `Authorization: Bearer <device_token>` 与 `Content-Type: application/json`。
+
+```json
+{
+  "event_id": "offline-001",
+  "occurred_at": "2025-01-01T08:20:00+08:00",
+  "text": "今天完成了笔记整理。",
+  "emotion_label": "happy",
+  "suggestion": "[模拟] 今天辛苦啦！"
+}
+```
+
+前四项必填。时间为带时区的 RFC3339 字符串。可选字段还有 audio_path、video_path、network_state。情绪支持 happy、neutral、sad、angry、fear、disgust、surprise，兼容 calm 和 disgusted。设备需在本地保留首次发出的事件内容，补传沿用原始时间和编号。首次返回 `{"id":1,"duplicate":false}`，重复返回相同 ID 和 duplicate=true，同一编号的内容变化返回 409。
+
+### 用户接口
+
+请求头携带 `Authorization: Bearer <JWT>`。服务端只使用认证身份，忽略客户端传递的 user_id。无凭证、凭证类型错误或已撤销的设备凭证返回 401。
 
 | 方法 | 路径 | 说明 |
 |------|------|------|
+| POST | `/api/devices` | 创建绑定到当前用户的逻辑设备 |
+| DELETE | `/api/devices/:id` | 撤销本人的设备凭证，保留历史记录 |
+| GET | `/api/emotion/all?date=2025-01-01&page=1&page_size=50` | 交互数组，按时间和 ID 倒序。省略日期查全部日期，每页默认 50，最多 100 |
+| GET | `/api/emotion-years` | 有记录的年份，降序 |
+| GET | `/api/emotions/dominant?filter=week&year=2025&month=1&week=1` | 按上海时间返回每个时段的情绪众数 |
 | GET | `/log/user/profile` | 获取当前用户资料与互动记录数 |
 | PUT | `/log/user/profile` | 修改签名与头像 |
 | GET | `/log/user/lastInteraction` | 获取最近一次互动，用于看板顶部展示 |
 | GET | `/log/community/posts` | 获取社区帖子列表 |
-| POST | `/log/community/post` | 发布社区帖子（当前由设备端调用） |
+| POST | `/log/community/post` | 当前用户发布社区帖子 |
 
 ---
+
+趋势查询中 year 必填。filter=year 按月汇总，month 需补 month 并按周汇总，week 需补 month 和 week 并按日汇总，day 需补 month 和 day 并按小时汇总。每月第一周从 1 日到首个周日，月末截断，最多六周。无记录的时段省略。日内原文及建议改从明细接口分页读取。
+
+## 验证
+
+在 emotion_database 目录执行 `go test ./...` 和 `go vet ./...`。未配置 EGG_TEST_DSN 时跳过数据库集成测试。以下 PowerShell 示例使用专用测试数据库，账号需要建 schema 权限。测试在随机命名的 schema 内迁移、写入并清理数据。
+
+```powershell
+$env:EGG_TEST_DSN = 'host=localhost port=5432 user=postgres password=测试库密码 dbname=emotion_test sslmode=disable'
+go test -count=1 -v ./router ./service
+```
 
 ## 目录结构
 
@@ -127,6 +171,9 @@ python -m http.server 5500
 .
 ├── emotion_database/          # Go 后端
 │   ├── config/                # 配置加载，统一读取环境变量
+│   ├── cmd/simulator/        # 模拟设备和预设反馈
+│   ├── service/              # 设备、事件与时间区间规则
+│   ├── repository/           # 数据写入与统计查询
 │   ├── controller/            # HTTP 处理器
 │   ├── database/              # 数据库连接与自动迁移
 │   ├── middleware/            # JWT 鉴权中间件
@@ -165,6 +212,7 @@ python -m http.server 5500
 | 表 | 说明 |
 |----|------|
 | `users` | 账号信息：用户名、邮箱、密码哈希、签名、头像 |
+| `devices` | 逻辑设备、用户绑定、凭证摘要及撤销状态 |
 | `emotion_interactions` | 每次互动的快照：语音文本、情绪标签、AI 建议、音视频路径、时间戳、所属周 |
 | `community_posts` | 社区帖子：内容、点赞数、作者 |
 | `comments` | 帖子评论 |
@@ -176,6 +224,6 @@ python -m http.server 5500
 以下问题是当前版本的已知技术债，已排入后续迭代：
 
 - 情绪记录中的音视频字段保存的是路径字符串，尚未实现文件上传与对象存储，当前要求端与后端共享文件系统。
-- 上报接口仅校验 `user_id`，未对设备身份做独立鉴权。
+- 当前设备由登录用户直接创建，尚未接入实体硬件配对流程。
 - 数据库结构依赖 GORM `AutoMigrate` 增量同步，尚未引入版本化迁移。
 - 前端 `baseURL` 为硬编码，缺少多环境配置。

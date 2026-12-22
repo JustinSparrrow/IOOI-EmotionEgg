@@ -1,13 +1,15 @@
 package database
 
 import (
-	"emotion_database/config"
-	"emotion_database/model"
 	"fmt"
 	"log"
 
+	"emotion_database/config"
+	"emotion_database/model"
+
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
 )
 
 // DB 全局数据库句柄。
@@ -20,7 +22,9 @@ var DB *gorm.DB
 func InitDB() {
 	cfg := config.Get()
 
-	db, err := gorm.Open(postgres.Open(cfg.DB.DSN()), &gorm.Config{})
+	// SQL 日志保留占位符，避免输出对话原文、密码哈希和设备凭证摘要。
+	sqlLog := logger.New(log.Default(), logger.Config{LogLevel: logger.Error, ParameterizedQueries: true, IgnoreRecordNotFoundError: true})
+	db, err := gorm.Open(postgres.Open(cfg.DB.DSN()), &gorm.Config{Logger: sqlLog})
 	if err != nil {
 		log.Fatal("数据库连接失败: ", err)
 	}
@@ -28,17 +32,19 @@ func InitDB() {
 	// 自动迁移：让表结构与 model 定义保持一致。
 	// 注意 AutoMigrate 只做增量补齐，不会删除旧字段，
 	// 因此它适合开发期快速迭代，不适合作为生产环境的版本化迁移方案。
-	err = db.AutoMigrate(
+	if err := Migrate(db); err != nil {
+		log.Fatal("数据库迁移失败: ", err)
+	}
+	DB = db
+	fmt.Printf("数据库已连接并完成迁移: %s@%s:%s/%s\n", cfg.DB.User, cfg.DB.Host, cfg.DB.Port, cfg.DB.Name)
+}
+
+func Migrate(db *gorm.DB) error {
+	return db.AutoMigrate(
+		&model.Device{},
 		&model.User{},
 		&model.EmotionInteraction{},
 		&model.CommunityPost{},
 		&model.Comment{},
 	)
-	if err != nil {
-		log.Fatal("数据库迁移失败: ", err)
-	}
-
-	DB = db
-	fmt.Printf("数据库已连接并完成迁移: %s@%s:%s/%s\n",
-		cfg.DB.User, cfg.DB.Host, cfg.DB.Port, cfg.DB.Name)
 }

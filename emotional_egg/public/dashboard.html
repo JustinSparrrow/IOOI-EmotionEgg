@@ -57,6 +57,7 @@
             <div id="interaction-log" class="bg-pink-50 p-4 rounded-lg shadow-md space-y-4 max-w-2xl mx-auto">
               <!-- JS 插入“您说”与“情绪助手说”的内容 -->
             </div>
+            <button id="log-more" class="hidden mx-auto mt-4 text-pink-600">加载更多</button>
           </section>
 
         <!-- 情绪趋势 -->
@@ -76,6 +77,7 @@
                 active:scale-95 active:from-pink-700 tracking-wide">
                 月
             </button>
+            <button id="btn-week" class="query-button">周</button>
 
             
             </div>
@@ -88,6 +90,7 @@
                 <!-- 月选择 -->
                 <select id="month-selector" class="border border-gray-300 px-3 py-2 rounded-lg shadow-sm hidden"></select>
 
+                <select id="week-selector" class="border border-gray-300 px-3 py-2 rounded-lg shadow-sm hidden"></select>
                 <!-- 查询按钮 -->
                 <button id="query-button" class="query-button bg-gradient-to-br from-rose-500 to-pink-600 ">查询</button>    
                                 

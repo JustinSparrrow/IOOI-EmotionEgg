@@ -1,15 +1,21 @@
 package router
 
 import (
+	"context"
+	"time"
+
 	"emotion_database/controller"
+	"emotion_database/database"
 	"emotion_database/middleware"
+	"emotion_database/repository"
+	"emotion_database/service"
+
 	"github.com/gin-gonic/gin"
 )
 
 func CORSMiddleware() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		c.Writer.Header().Set("Access-Control-Allow-Origin", "*")
-		c.Writer.Header().Set("Access-Control-Allow-Credentials", "true")
 		c.Writer.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization")
 		c.Writer.Header().Set("Access-Control-Allow-Methods", "POST, GET, OPTIONS, PUT, DELETE")
 
@@ -26,13 +32,24 @@ func SetupRouter() *gin.Engine {
 	r := gin.Default()
 	r.Use(CORSMiddleware())
 
-	api := r.Group("/api")
-	{
-		api.GET("/emotion/all", controller.GetAllEmotions)
-		api.POST("/emotion/upload", controller.UploadEmotion)
-		api.GET("/emotion-years", controller.GetEmotionYears)
-		api.GET("/emotions/dominant", controller.GetDominantEmotionByTime)
-	}
+	h := controller.EmotionHandler{Service: service.Emotion{Store: repository.Store{DB: database.DB}}}
+	r.GET("/healthz", func(c *gin.Context) {
+		ctx, cancel := context.WithTimeout(c.Request.Context(), 2*time.Second)
+		defer cancel()
+		pool, err := database.DB.DB()
+		if err != nil || pool.PingContext(ctx) != nil {
+			c.Status(503)
+			return
+		}
+		c.JSON(200, gin.H{"status": "ok"})
+	})
+	r.POST("/api/emotion/upload", h.Upload)
+	api := r.Group("/api", middleware.AuthMiddleware())
+	api.POST("/devices", h.Bind)
+	api.DELETE("/devices/:id", h.Revoke)
+	api.GET("/emotion/all", h.History)
+	api.GET("/emotion-years", h.Years)
+	api.GET("/emotions/dominant", h.Dominant)
 
 	user := r.Group("/user")
 	{
@@ -47,7 +64,7 @@ func SetupRouter() *gin.Engine {
 		protected.PUT("/user/profile", controller.UpdateProfile)
 		protected.POST("/community/post", controller.CreateCommunityPost)
 		protected.GET("/community/posts", controller.GetCommunityPosts)
-		protected.GET("/user/lastInteraction", controller.GetLatestInteraction)
+		protected.GET("/user/lastInteraction", h.Latest)
 	}
 
 	return r

@@ -1,333 +1,151 @@
 import { baseURL } from './config.js';
 import { getToken } from './auth.js';
-import {jwtDecode} from "https://cdn.jsdelivr.net/npm/jwt-decode@4.0.0/build/esm/index.js";
-// 获取 DOM 元素
 
-if (!localStorage.getItem("token")) {
-    window.location.href = "login.html";
+const el = id => document.getElementById(id);
+const year = el('year-selector');
+const month = el('month-selector');
+const week = el('week-selector');
+const date = el('log-date-selector');
+const log = el('interaction-log');
+const more = el('log-more');
+const emojis = {
+    happy: '😊 开心', neutral: '😐 平静', sad: '😢 难过', angry: '😡 生气',
+    fear: '😨 害怕', disgust: '😣 厌恶', surprise: '😲 惊讶'
+};
+const describe = label => Object.hasOwn(emojis, label) ? emojis[label] : '未知';
+let filter = 'year';
+let chart;
+let logPage = 1;
+let logDate;
+
+function logout() {
+    localStorage.removeItem('token');
+    location.replace('login.html');
+}
+el('logout-btn').onclick = logout;
+if (!getToken()) logout();
+
+async function get(path) {
+    const response = await fetch(baseURL + path, {
+        headers: { Authorization: 'Bearer ' + getToken() }
+    });
+    if (response.status === 401) logout();
+    if (response.status === 404 && path === '/log/user/lastInteraction') return null;
+    if (!response.ok) throw new Error('查询失败，请稍后重试。');
+    return response.json();
 }
 
-
-const yearSelector = document.getElementById("year-selector");
-const monthSelector = document.getElementById("month-selector");
-const weekSelector = document.getElementById("week-selector");
-const dateSelector = document.getElementById("date-selector");
-const avatar = document.getElementById("emotion-avatar");
-const dateSelectorForLogs = document.getElementById("log-date-selector");
-
-
-// 示例：全局按钮点击时检查 token
-// 初始化 Chart.js
-const ctx = document.getElementById("emotion-chart").getContext("2d");
-let emotionChart = new Chart(ctx, {
-    type: "line",
-    data: {
-        labels: [],
-        datasets: [{
-            label: "情绪变化",
-            data: [],
-            borderColor: "#FF90BC",
-            backgroundColor: "rgba(255, 144, 188, 0.2)",
-            borderWidth: 2,
-            tension: 0.4
-        }]
-    },
-    options: {
-        responsive: true,
-        maintainAspectRatio: false,
-        scales: {
-            y: {
-                beginAtZero: true,
-                ticks: {
-                    stepSize: 1,
-                    callback: value => getEmotionFromScore(value)
-                }
-            }
-        }
-    }
-});
-
-
-// 填充年份选择器 更新日志函数->更新情绪小人和交互内容即可
-async function updateLogs() {
-    const token = getToken();
-    const decoded = jwtDecode(token);
-    const userId = decoded.user_id;
-    const selectedDate = document.getElementById("log-date-selector").value;
-
-    if (!selectedDate) {
-        console.error("请选择日期");
-        return;  // 如果没有选择日期，直接返回
-    }
-    //分割日期选择
-    const [year, month, day] = selectedDate.split("-");
-
-    //构建查询参数
-    const filter = "day";  // 假设我们查询的是按天的日志
-    const queryParams = new URLSearchParams({
-        user_id: userId,
-        day: day,
-        month: month,
-        year: year,
-        filter: filter
-    }).toString();
-
-    try {
-        const res = await fetch(`${baseURL}/api/emotions/dominant?${queryParams}`, {
-            headers: { 'Authorization': 'Bearer ' + token }
-        });
-
-        if (res.ok) {
-            const data = await res.json();
-            const logs = data.data; // 获取返回的数据
-
-            const logContainer = document.getElementById("interaction-log");
-            logContainer.innerHTML = '';  // 清空现有内容
-
-            // 遍历每个时间段（例如 "15:00"）
-            for (let time in logs) {
-                const log = logs[time];
-
-                const logElement = document.createElement('div');
-                logElement.classList.add('log-item', 'bg-white', 'p-4', 'rounded-lg', 'shadow-md', 'mb-4');
-
-                // 添加时间
-                const timeElement = document.createElement('h3');
-                timeElement.classList.add('font-semibold', 'text-gray-800');
-                timeElement.textContent = `${time}`;
-
-                // 添加“情绪标签”
-                const emotionLabel = document.createElement('p');
-                emotionLabel.classList.add('font-semibold', 'text-gray-600');
-                emotionLabel.textContent = `情绪: ${log.emotion_label || '无情绪'}`;
-
-                // 添加“您说”（text）
-                const userText = document.createElement('p');
-                userText.classList.add('font-semibold', 'text-gray-800');
-                userText.textContent = `您说: ${log.text || '无内容'}`;
-
-                // 添加“建议”（suggestion）
-                const suggestion = document.createElement('p');
-                suggestion.classList.add('text-sm', 'text-gray-500');
-                suggestion.textContent = `建议: ${log.suggestion || '无建议'}`;
-
-                // 将所有元素添加到 logElement 中
-                logElement.appendChild(timeElement);
-                logElement.appendChild(emotionLabel);
-                logElement.appendChild(userText);
-                logElement.appendChild(suggestion);
-
-                // 将 logElement 添加到 logContainer 中
-                logContainer.appendChild(logElement);
-            }
-        } else {
-            console.error('Failed to fetch logs:', res.statusText);
-        }
-    } catch (err) {
-        console.error('Error fetching logs:', err);
-    }
-}
-
-
-
-
-
-
-
-// 填充年份选择器（从后端拿数据）
-async function loadYearOptions() {
-
-    const token = getToken();
-    const decoded = jwtDecode(token);
-    const userId = decoded.user_id;
-    try {
-        const res = await fetch(`${baseURL}/api/emotion-years?user_id=${userId}`, {
-            headers: { 'Authorization': 'Bearer ' + getToken() }
-        });
-        console.log(userId);
-        const years = await res.json();
-        console.log("📅 获取到年份：", years); 
-        yearSelector.innerHTML = years.map(y => `<option value="${y}">${y}</option>`).join('');
-    } catch (err) {
-        console.error("加载年份失败", err);
-    }
-}
-
-// 填充月份选择器
-function loadMonthOptions() {
-    monthSelector.innerHTML = '';
-    for (let m = 1; m <= 12; m++) {
-        const option = document.createElement("option");
-        option.value = m;
-        option.text = `${m} 月`;
-        monthSelector.appendChild(option);
-    }
-}
-
-// 动态更新周选择器（固定四周）
-function updateWeekOptions() {
-    const weeks = ["第1周", "第2周", "第3周", "第4周"];
-    weekSelector.innerHTML = weeks.map((week, index) => 
-        `<option value="${index + 1}">${week}</option>`
-    ).join('');
-}
-
-// 当前过滤方式
-let currentFilter = "year";
-
-// 切换时间粒度
-function setTimeFilter(filter) {
-    currentFilter = filter;
-    yearSelector.classList.add("hidden");
-    monthSelector.classList.add("hidden");
-
-    if (filter === "year") {
-        yearSelector.classList.remove("hidden");
-    } else if (filter === "month") {
-        yearSelector.classList.remove("hidden");
-        monthSelector.classList.remove("hidden");
-    } else if (filter === "week") {
-        yearSelector.classList.remove("hidden");
-        monthSelector.classList.remove("hidden");
-        weekSelector.classList.remove("hidden");
-        updateWeekOptions();
-    } else if (filter === "day") {
-        dateSelector.classList.remove("hidden");
-    }
-}
-
-// 从后端获取情绪数据
-async function updateChartWithSelection() {
-    console.log("运行到这里了");
-    const token = getToken();
-    const decoded = jwtDecode(token);
-    const userId = decoded.user_id;
-    console.log("测试currentfillter",currentFilter);
-
-    let apiUrl = `${baseURL}/api/emotions/dominant?filter=${currentFilter}&user_id=${userId}`;
-    console.log("测试处理前apiurl",apiUrl);
-    const chartMessage = document.getElementById("chart-message");
-    const chartContainer = document.getElementById("chart-container");
-    if (currentFilter === "year") {
-        apiUrl += `&year=${yearSelector.value}`;
-        console.log("测试处理逻辑1 apiurl",apiUrl);
-    } else if (currentFilter === "month") {
-        apiUrl += `&year=${yearSelector.value}&month=${monthSelector.value}&year=${yearSelector.value}`;
-        console.log("测试处理逻辑2 apiurl",apiUrl);
-    }
-
-    try {
-        console.log("🎯 正在请求接口：", apiUrl);
-
-        const res = await fetch(apiUrl, {
-            headers: { 'Authorization': 'Bearer ' + getToken() }
-        });
-        console.log("测试访问成功了吗",res);
-        const result = await res.json();
-        console.log("json解析成功了吗",result);
-        const chartContainer = document.getElementById("chart-container");
-        //解析js
-        const data = result.data; 
-        //const entries = Object.entries(data);
-        // 使用 Object.entries 转换数据并仅保留 `emotion_label`
-        const entries = Object.entries(data).map(([label, { emotion_label }]) => [label, emotion_label]);
-
-        console.log(entries);
-        console.log("画图数组里是什么", entries);
-
-        entries.sort((a, b) => new Date(a[0]) - new Date(b[0]));
-        const labels = entries.map(([label, _]) => label);
-
-        //映射规则在哪没找到呀，我在这里补一个
-        const labelMap = {
-            happy: 3,  
-            calm: 2,   
-            sad: 1,   
-            angry: 0  
-        };
-        
-        //const dataPoints = entries.map(([_, value]) => Number(value));
-        
-        const dataPoints = entries.map(([_, value]) => labelMap[value] || 0); // 如果无法识别的标签返回 0
-
-        
-
-        console.log("横坐标解析成功了吗", labels);
-        console.log("纵坐标解析成功了吗", dataPoints);
-        //判断是否获取有效信息
-        if (!labels.length || !dataPoints.length || dataPoints.some(isNaN)) {
-            chartMessage.textContent = "暂无有效数据，请先记录你的情绪吧～";
-            chartMessage.classList.remove("hidden");
-            chartContainer.classList.add("hidden"); // 隐藏图表
+async function loadLogs(reset) {
+    if (reset) {
+        if (!date.value) {
+            log.textContent = '请选择日期。';
+            more.classList.add('hidden');
             return;
-        }     
-
-        chartMessage.classList.add("hidden");
-        chartContainer.classList.remove("hidden");
-        chartContainer.classList.add("show");
-
-        setTimeout(() => {
-            chartContainer.scrollIntoView({ behavior: "smooth", block: "center" });
-        }, 300);
-
-        emotionChart.data.labels = labels;
-        emotionChart.data.datasets[0].data = dataPoints;
-        emotionChart.update();
-        
-        
-    } catch (err) {
-        console.error("图表数据请求失败", err);
+        }
+        logPage = 1;
+        logDate = date.value;
+        log.replaceChildren();
     }
-}
-
-// 从后端获取最近一次情绪记录
-async function loadLatestAvatar() {
-
+    el('log-query-button').disabled = more.disabled = true;
     try {
-        const res = await fetch(`${baseURL}/log/user/lastInteraction`, {
-            headers: { 'Authorization': 'Bearer ' + getToken() }
+        const rows = await get(`/api/emotion/all?date=${logDate}&page=${logPage}&page_size=50`);
+        if (!rows.length && logPage === 1) log.textContent = '当天暂无记录。';
+        for (const row of rows) {
+            const card = document.createElement('article');
+            card.className = 'bg-white p-4 rounded-lg shadow-md';
+            for (const line of [
+                row.timestamp.slice(11, 19) + ' · ' + describe(row.emotion_label),
+                '您说：' + row.text,
+                '建议：' + (row.suggestion || '暂无')
+            ]) {
+                const p = document.createElement('p');
+                p.textContent = line;
+                card.appendChild(p);
+            }
+            log.appendChild(card);
+        }
+        logPage++;
+        more.classList.toggle('hidden', rows.length < 50);
+    } catch {
+        if (reset) log.textContent = '日志加载失败，请重新查询。';
+        else more.textContent = '加载失败，点击重试';
+    } finally {
+        el('log-query-button').disabled = more.disabled = false;
+    }
+}
+
+function updateWeeks() {
+    const first = new Date(year.value, month.value - 1, 1);
+    const days = new Date(year.value, month.value, 0).getDate();
+    const count = Math.ceil((days + (first.getDay() + 6) % 7) / 7);
+    week.replaceChildren();
+    for (let n = 1; n <= count; n++) week.add(new Option(`第 ${n} 周`, n));
+}
+function message(text) {
+    el('chart-message').textContent = text;
+    el('chart-message').classList.toggle('hidden', !text);
+    el('chart-container').classList.toggle('hidden', !!text);
+    el('chart-container').classList.toggle('show', !text);
+}
+
+async function query() {
+    if (!year.value) return message('暂无记录。');
+    const params = new URLSearchParams({ filter, year: year.value });
+    if (filter !== 'year') params.set('month', month.value);
+    if (filter === 'week') params.set('week', week.value);
+    el('query-button').disabled = true;
+    try {
+        const { data } = await get('/api/emotions/dominant?' + params);
+        const labels = Object.keys(data).sort();
+        if (!labels.length) return message('所选时段暂无记录。');
+        message('');
+        chart?.destroy();
+        chart = new Chart(el('emotion-chart'), {
+            type: 'line',
+            data: {
+                labels,
+                datasets: [{
+                    label: '各时段最常记录的情绪',
+                    data: labels.map(key => describe(data[key].emotion_label)),
+                    showLine: false, pointRadius: 6, backgroundColor: '#ec4899'
+                }]
+            },
+            options: {
+                scales: { y: { type: 'category', labels: [...Object.values(emojis), '未知'] } }
+            }
         });
-        const data = await res.json();
-        avatar.textContent = getEmotionFromScore(data.emotion_label || 2);
-    } catch (err) {
-        console.warn("加载小人失败", err);
+    } catch {
+        message('趋势加载失败，请检查网络后重试。');
+    } finally {
+        el('query-button').disabled = false;
     }
 }
 
-// 情绪分数转表情
-function getEmotionFromScore(score) {
-    switch (score) {
-        case 3: return "😊";
-        case 2: return "😐";
-        case 1: return "😢";
-        case 0: return "😡";
-        default: return "😊";
-    }
+for (const unit of ['year', 'month', 'week']) {
+    el('btn-' + unit).onclick = () => {
+        filter = unit;
+        month.classList.toggle('hidden', filter === 'year');
+        week.classList.toggle('hidden', filter !== 'week');
+        updateWeeks();
+    };
 }
+year.onchange = month.onchange = updateWeeks;
+el('query-button').onclick = query;
+el('log-query-button').onclick = () => loadLogs(true);
+more.onclick = () => loadLogs(false);
 
-// 初始化页面
-document.addEventListener("DOMContentLoaded", () => {
-    loadYearOptions();
-    loadMonthOptions();
-    loadLatestAvatar();
-
-});
-
-// 为按钮绑定事件监听器（替代 HTML 中 onclick）
-document.addEventListener("DOMContentLoaded", () => {
-    loadYearOptions();
-    loadMonthOptions();
-    loadLatestAvatar();
-
-    document.getElementById("btn-year").addEventListener("click", () => setTimeFilter("year"));
-    document.getElementById("btn-month").addEventListener("click", () => setTimeFilter("month"));
-    document.getElementById("query-button").addEventListener("click", updateChartWithSelection);
-    document.getElementById("log-query-button").addEventListener("click",updateLogs);
-});
-
-document.getElementById("logout-btn").addEventListener("click", () => {
-    localStorage.removeItem("token");  // 清除JWT
-    alert("您已成功退出登录！");
-    window.location.href = "index.html";  // 返回主页面
-  });
-
+async function init() {
+    for (let n = 1; n <= 12; n++) month.add(new Option(n + ' 月', n));
+    year.classList.remove('hidden');
+    const [years, latest] = await Promise.all([get('/api/emotion-years'), get('/log/user/lastInteraction')]);
+    for (const y of years) year.add(new Option(y, y));
+    if (latest) {
+        el('emotion-avatar').textContent = describe(latest.emotion_label).split(' ')[0];
+        date.value = latest.timestamp.slice(0, 10);
+        month.value = Number(date.value.slice(5, 7));
+        updateWeeks();
+        await loadLogs(true);
+    }
+    await query();
+}
+init().catch(() => message('看板加载失败，请刷新页面。'));

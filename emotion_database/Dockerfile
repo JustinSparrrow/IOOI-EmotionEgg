@@ -1,5 +1,5 @@
 # ========== 构建阶段 ==========
-FROM golang:1.23-alpine AS builder
+FROM golang:1.27-alpine AS builder
 
 WORKDIR /src
 
@@ -17,7 +17,7 @@ COPY . .
 RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/server .
 
 # ========== 运行阶段 ==========
-FROM alpine:3.20
+FROM alpine:3.24
 
 # 时区数据用于正确写入 timestamp，CA 证书用于后续发起 HTTPS 请求
 RUN apk add --no-cache ca-certificates tzdata

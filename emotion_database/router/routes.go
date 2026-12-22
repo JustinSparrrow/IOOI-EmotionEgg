@@ -4,6 +4,8 @@ import (
 	"context"
 	"time"
 
+	"emotion_database/agent"
+	"emotion_database/config"
 	"emotion_database/controller"
 	"emotion_database/database"
 	"emotion_database/middleware"
@@ -45,6 +47,14 @@ func SetupRouter() *gin.Engine {
 	})
 	r.POST("/api/emotion/upload", h.Upload)
 	api := r.Group("/api", middleware.AuthMiddleware())
+	if config.Get().AgentMode == "mock" {
+		r.POST("/api/agent/turns", h.Turn(agent.Engine{Model: agent.MockModel{}, Timeout: 3 * time.Second}))
+	}
+	api.GET("/agent/runs/:id", h.Run)
+	api.GET("/agent/memories", h.Memories)
+	api.PUT("/agent/memory-preference", h.MemoryPreference)
+	api.POST("/agent/memories", h.Remember)
+	api.DELETE("/agent/memories/:id", h.Forget)
 	api.POST("/devices", h.Bind)
 	api.DELETE("/devices/:id", h.Revoke)
 	api.GET("/emotion/all", h.History)

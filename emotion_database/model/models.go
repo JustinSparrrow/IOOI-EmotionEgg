@@ -3,13 +3,14 @@ package model
 import "time"
 
 type User struct {
-	ID        uint   `gorm:"primaryKey"`
-	Username  string `gorm:"unique;not null"`
-	Email     string
-	Password  string `gorm:"not null"`
-	CreatedAt time.Time
-	Signature string // Added Signature field
-	Avatar    string // Added Avatar field
+	MemoryPaused bool   `gorm:"not null;default:false"`
+	ID           uint   `gorm:"primaryKey"`
+	Username     string `gorm:"unique;not null"`
+	Email        string
+	Password     string `gorm:"not null"`
+	CreatedAt    time.Time
+	Signature    string // Added Signature field
+	Avatar       string // Added Avatar field
 }
 
 type Device struct {
@@ -22,6 +23,8 @@ type Device struct {
 }
 
 type EmotionInteraction struct {
+	AgentSession string     `json:"-"`
+	AgentReply   string     `json:"-"`
 	DeviceID     *uint      `gorm:"uniqueIndex:idx_device_event" json:"device_id,omitempty"`
 	EventID      *string    `gorm:"uniqueIndex:idx_device_event" json:"event_id,omitempty"`
 	ReceivedAt   *time.Time `json:"received_at,omitempty"`

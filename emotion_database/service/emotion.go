@@ -72,6 +72,7 @@ func normalize(label string) string {
 }
 
 type Event struct {
+	session      string
 	EventID      string    `json:"event_id" binding:"required,max=128"`
 	OccurredAt   time.Time `json:"occurred_at" binding:"required"`
 	Text         string    `json:"text" binding:"required,max=8192"`
@@ -90,7 +91,7 @@ func (s Emotion) Upload(ctx context.Context, d model.Device, in Event) (uint, bo
 	}
 	now := time.Now()
 	event := model.EmotionInteraction{
-		DeviceID: &d.ID, UserID: d.UserID, EventID: &in.EventID,
+		AgentSession: in.session, DeviceID: &d.ID, UserID: d.UserID, EventID: &in.EventID,
 		Timestamp: t, ReceivedAt: &now, WeekInMonth: weekNumber(t),
 		Text: in.Text, EmotionLabel: label, Suggestion: in.Suggestion,
 		AudioPath: in.AudioPath, VideoPath: in.VideoPath, NetworkState: in.NetworkState,
@@ -100,7 +101,7 @@ func (s Emotion) Upload(ctx context.Context, d model.Device, in Event) (uint, bo
 		return 0, false, err
 	}
 	if duplicate && (!saved.Timestamp.Equal(t) ||
-		saved.Text != in.Text || saved.EmotionLabel != label ||
+		saved.AgentSession != in.session || saved.Text != in.Text || saved.EmotionLabel != label ||
 		saved.Suggestion != in.Suggestion || saved.AudioPath != in.AudioPath ||
 		saved.VideoPath != in.VideoPath || saved.NetworkState != in.NetworkState) {
 		return 0, false, ErrConflict
@@ -122,6 +123,9 @@ func (s Emotion) History(ctx context.Context, user uint, date string, page, size
 	}
 	rows, err := s.Store.History(ctx, user, start, end, (page-1)*size, size)
 	for i := range rows {
+		if rows[i].AgentReply != "" {
+			rows[i].Suggestion = rows[i].AgentReply
+		}
 		if v := normalize(rows[i].EmotionLabel); v != "" {
 			rows[i].EmotionLabel = v
 		}

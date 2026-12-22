@@ -70,6 +70,7 @@ func testRouter(t *testing.T, legacy bool) *gin.Engine {
 		}
 	}
 	database.DB = db
+	t.Setenv("AGENT_MODE", "mock")
 	t.Setenv("JWT_SECRET", "temporary-integration-test-signing-secret")
 	config.Load()
 	gin.SetMode(gin.TestMode)
@@ -199,10 +200,12 @@ func TestDeviceAndHistory(t *testing.T) {
 func TestSimulator(t *testing.T) {
 	server := httptest.NewServer(testRouter(t, false))
 	defer server.Close()
-	cmd := exec.Command("go", "run", "../cmd/simulator", "-url", server.URL)
-	// 模拟器会输出一次性演示密码，测试日志只保留错误。
-	cmd.Stderr = os.Stderr
-	if err := cmd.Run(); err != nil {
-		t.Fatal(err)
+	for _, flags := range [][]string{nil, {"-agent"}} {
+		cmd := exec.Command("go", append([]string{"run", "../cmd/simulator", "-url", server.URL}, flags...)...)
+		// 模拟器会输出一次性演示密码，测试日志只保留错误。
+		cmd.Stderr = os.Stderr
+		if err := cmd.Run(); err != nil {
+			t.Fatal(err)
+		}
 	}
 }

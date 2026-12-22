@@ -41,7 +41,7 @@ func InitDB() {
 
 func Migrate(db *gorm.DB) error {
 	return db.AutoMigrate(
-		&model.Device{},
+		&model.Device{}, &model.Session{}, &model.AgentRun{}, &model.Message{}, &model.ToolCall{}, &model.Memory{},
 		&model.User{},
 		&model.EmotionInteraction{},
 		&model.CommunityPost{},

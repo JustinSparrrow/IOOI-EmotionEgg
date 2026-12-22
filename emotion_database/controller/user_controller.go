@@ -121,7 +121,7 @@ func UpdateProfile(c *gin.Context) {
 	user.Signature = input.Signature
 	user.Avatar = input.Avatar
 
-	if err := database.DB.WithContext(c.Request.Context()).Save(&user).Error; err != nil {
+	if err := database.DB.WithContext(c.Request.Context()).Model(&user).Select("signature", "avatar").Updates(&user).Error; err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to update profile"})
 		return
 	}
@@ -145,10 +145,11 @@ func GetProfile(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, gin.H{
-		"username":  user.Username,
-		"signature": user.Signature,
-		"email":     user.Email,
-		"avatar":    user.Avatar,
-		"log_count": count,
+		"username":      user.Username,
+		"signature":     user.Signature,
+		"email":         user.Email,
+		"avatar":        user.Avatar,
+		"log_count":     count,
+		"memory_paused": user.MemoryPaused,
 	})
 }

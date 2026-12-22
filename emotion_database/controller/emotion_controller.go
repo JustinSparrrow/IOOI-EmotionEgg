@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"emotion_database/model"
 	"emotion_database/service"
 
 	"github.com/gin-gonic/gin"
@@ -62,18 +63,8 @@ func (h EmotionHandler) Revoke(c *gin.Context) {
 func (h EmotionHandler) Upload(c *gin.Context) {
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 10*time.Second)
 	defer cancel()
-	token, ok := strings.CutPrefix(c.GetHeader("Authorization"), "Bearer ")
-	if !ok || !strings.HasPrefix(token, "egg_") {
-		c.JSON(401, gin.H{"error": "需要设备凭证"})
-		return
-	}
-	d, err := h.Service.Device(ctx, token)
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		c.JSON(401, gin.H{"error": "设备凭证无效"})
-		return
-	}
-	if err != nil {
-		failure(c, err)
+	d, ok := h.device(c, ctx)
+	if !ok {
 		return
 	}
 	var input service.Event
@@ -142,4 +133,21 @@ func (h EmotionHandler) Dominant(c *gin.Context) {
 		return
 	}
 	c.JSON(200, gin.H{"data": data})
+}
+func (h EmotionHandler) device(c *gin.Context, ctx context.Context) (model.Device, bool) {
+	token, ok := strings.CutPrefix(c.GetHeader("Authorization"), "Bearer ")
+	if !ok || !strings.HasPrefix(token, "egg_") {
+		c.JSON(401, gin.H{"error": "需要设备凭证"})
+		return model.Device{}, false
+	}
+	d, err := h.Service.Device(ctx, token)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		c.JSON(401, gin.H{"error": "设备凭证无效"})
+		return model.Device{}, false
+	}
+	if err != nil {
+		failure(c, err)
+		return model.Device{}, false
+	}
+	return d, true
 }

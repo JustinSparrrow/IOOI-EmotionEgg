@@ -47,7 +47,45 @@ func call(method, path, token string, input, output any) {
 	}
 }
 
+func demoAgent(user, device string, now time.Time) {
+	type trace struct{ Name string }
+	type run struct {
+		ID            uint `json:"run_id"`
+		Interaction   uint `json:"interaction_id"`
+		Reply, Status string
+		Tools         []trace
+	}
+	samples := []struct{ key, text, emotion string }{
+		{"yesterday", "明天有数学考试。", "neutral"},
+		{"today", "今天真的好烦。", "sad"},
+		{"today", "不是考试，是和朋友吵架了。", "angry"},
+		{"today", "上次说了什么？", "neutral"},
+		{"today", "最近的情绪趋势如何？也看看动画。", "happy"},
+	}
+	for i, sample := range samples {
+		at := now.Add(time.Duration(i-len(samples)) * time.Minute)
+		if i == 0 {
+			at = at.AddDate(0, 0, -1)
+		}
+		event := map[string]any{"session_key": sample.key, "event_id": fmt.Sprintf("turn-%d", i), "text": sample.text, "emotion_label": sample.emotion, "occurred_at": at}
+		var result run
+		call("POST", "/api/agent/turns", device, event, &result)
+		if result.Status != "completed" {
+			log.Fatalf("run %d: %s", result.ID, result.Status)
+		}
+		fmt.Printf("\n用户：%s\n", sample.text)
+		for _, tool := range result.Tools {
+			fmt.Println("调用工具", tool.Name)
+		}
+		fmt.Printf("模拟回复 #%d：%s\n", result.ID, result.Reply)
+		if i == 0 {
+			call("POST", "/api/agent/memories", user, map[string]any{"interaction_id": result.Interaction, "content": "数学考试"}, nil)
+		}
+	}
+}
+
 func main() {
+	demo := flag.Bool("agent", false, "使用模拟智能体演示多轮对话和工具调用")
 	flag.Parse()
 	var b [20]byte
 	if _, err := rand.Read(b[:]); err != nil {
@@ -65,6 +103,11 @@ func main() {
 	}
 	call("POST", "/api/devices", login.Token, map[string]string{"name": "Go simulator"}, &device)
 	now := time.Now().In(time.FixedZone("CST", 8*3600))
+	if *demo {
+		demoAgent(login.Token, device.Token, now)
+		call("DELETE", fmt.Sprintf("/api/devices/%d", device.ID), login.Token, nil, nil)
+		return
+	}
 	for i, sample := range []struct{ label, text, reply string }{
 		{"sad", "最近复习有些累。", "想休息一会儿吗？"},
 		{"neutral", "我想先把笔记整理好。", "可以从一小节开始。"},

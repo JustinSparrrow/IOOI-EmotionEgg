@@ -39,6 +39,7 @@ services:
       DB_NAME: ${DB_NAME:-emotion_app}
       DB_SSLMODE: disable
       SERVER_PORT: 8080
+      AGENT_MODE: ${AGENT_MODE:-mock}
       # :? 表示变量缺失时直接中断编排，避免用空密钥启动服务
       JWT_SECRET: ${JWT_SECRET:?JWT_SECRET 未设置，请先执行 cp .env.example .env 并填写}
       JWT_EXPIRE_HOURS: ${JWT_EXPIRE_HOURS:-72}

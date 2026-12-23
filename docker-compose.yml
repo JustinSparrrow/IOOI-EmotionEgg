@@ -1,0 +1,47 @@
+name: iooi-emotion-egg-java
+
+# 端口避让说明（与原 Go 项目的 5432 / 16379 完全隔离，互不冲突）：
+#   - db:    127.0.0.1:${DB_PORT:-15432} -> 容器 5432（内置 pgvector 扩展，供阶段 4 向量检索使用）
+#   - redis: 127.0.0.1:${REDIS_PORT:-26379} -> 容器 6379（仅绑定回环地址，不暴露局域网）
+
+services:
+  db:
+    # 阶段 1-3 默认复用本机已缓存的 postgres:16-alpine 实现秒级启动；
+    # 阶段 4 启用向量检索时将 PG_IMAGE 设为 pgvector/pgvector:pg16 即可。
+    image: ${PG_IMAGE:-postgres:16-alpine}
+    container_name: iooi-java-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${DB_USER:-postgres}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-postgres}
+      POSTGRES_DB: ${DB_NAME:-emotion_egg}
+      TZ: Asia/Shanghai
+    ports:
+      - "127.0.0.1:${DB_PORT:-15432}:5432"
+    volumes:
+      - pgdata_java:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-postgres} -d ${DB_NAME:-emotion_egg}"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+      start_period: 5s
+
+  redis:
+    image: redis:7-alpine
+    container_name: iooi-java-redis
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "127.0.0.1:${REDIS_PORT:-26379}:6379"
+    volumes:
+      - redisdata_java:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  pgdata_java:
+  redisdata_java:

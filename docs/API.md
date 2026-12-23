@@ -1,0 +1,169 @@
+# IOOI 情绪蛋（Java 版）API 契约文档
+
+> 本文档整理自原 Go 后端 (`emotion_database`) 并适配 Java Spring Boot 4 重构规划，作为前后端、设备模拟器与自动化测试的统一契约。
+
+---
+
+## 一、通用约定
+
+### 1. 基础地址与端口
+- 本地默认：`http://127.0.0.1:18080`（可通过环境变量 `SERVER_PORT` 修改）
+- 数据格式：`Content-Type: application/json; charset=utf-8`
+- 时区规范：所有日期统计、时间展示统一采用 **`Asia/Shanghai`**（`+08:00`），数据库内部存 `TIMESTAMPTZ`。
+
+### 2. 双认证体系（核心安全设计）
+
+| 认证类型 | 请求头 | 适用范围 | 原理与安全设计 |
+|---|---|---|---|
+| **用户认证（JWT）** | `Authorization: Bearer <jwt>` | App / Web 用户接口（设备管理、查趋势、查日报、管记忆） | HS256 对称签名，无状态；JWT 中携带 `user_id`，**所有查询强绑定 `user_id` 防越权** |
+| **设备认证（Device Token）** | `Authorization: Bearer egg_<64位hex>` | 硬件设备 / 模拟器接口（上报情绪、发起对话） | 绑定设备时生成 32 字节随机数，**明文只返回一次**；库中仅存 SHA-256 摘要，支持随时撤销 |
+
+### 3. 统一错误响应格式
+除 `204 No Content` 外，异常统一由 `@RestControllerAdvice` 拦截，返回标准 HTTP 状态码与 JSON：
+```json
+{
+  "code": "CONFLICT",
+  "message": "事件编号已用于不同内容",
+  "timestamp": "2026-12-24T00:25:00+08:00"
+}
+```
+常用 HTTP 状态码：
+- `200 OK`：查询/更新成功，或幂等重复上报命中相同内容
+- `201 Created`：资源创建成功（绑定设备、新增记忆等）
+- `202 Accepted`：异步重试任务已受理
+- `204 No Content`：删除/撤销/偏好更新成功
+- `400 Bad Request`：DTO 参数校验失败（`@Valid`）或日期/情绪标签非法
+- `401 Unauthorized`：未携带有效 JWT 或设备凭证已撤销/无效
+- `404 Not Found`：资源不存在（或不属于当前用户，防越权探测）
+- `409 Conflict`：用户名已存在，或**同一 `(device_id, event_id)` 篡改内容重传**
+- `503 Service Unavailable`：核心数据库不可用，或会话租约抢占/处理超时（附带 `Retry-After: 1`）
+
+### 4. 统一 7 类情绪标签（规范化规则）
+- 标准集合：`happy`、`sad`、`angry`、`neutral`、`fear`、`disgust`、`surprise`
+- 兼容别名自动归一化：`calm` → `neutral`；`disgusted` → `disgust`（忽略大小写与前后空格）
+
+---
+
+## 二、阶段 1：基础底座、双认证、情绪上报与趋势统计
+
+### 2.1 健康检查（无鉴权）
+- **`GET /`** — 服务元信息
+  - 响应 `200`：`{ "service": "iooi-emotion-egg", "version": "0.0.1-SNAPSHOT", "status": "running", "timestamp": "..." }`
+- **`GET /healthz`** — 强弱依赖分级探活
+  - 响应 `200`（正常）：`status = "ok"`（DB up + Redis up）
+  - 响应 `200`（降级）：`status = "degraded"`（DB up + Redis down，不阻断主写入）
+  - 响应 `503`（不可用）：`status = "unhealthy"`（DB down）
+
+### 2.2 用户账号（无鉴权 / 用户 JWT）
+- **`POST /user/register`**（无鉴权）— 用户注册
+  - Request DTO：`{ "username": "alice", "email": "a@example.com", "password": "secret" }`（`username`、`password` 必填）
+  - Response `200`：`{ "message": "Register success" }`；重复用户名返回 `409`
+- **`POST /user/login`**（无鉴权）— 用户登录签发 JWT
+  - Request DTO：`{ "username": "alice", "password": "secret" }`
+  - Response `200`：`{ "token": "<jwt>" }`；账号或密码错误返回 `401`
+- **`GET /log/user/profile`**（用户 JWT）— 获取个人资料
+  - Response `200`：`{ "id": 1, "username": "alice", "email": "...", "signature": "...", "avatar": "...", "memory_paused": false }`
+- **`PUT /log/user/profile`**（用户 JWT）— 更新签名与头像
+  - Request DTO：`{ "signature": "今天也要开心", "avatar": "https://..." }`
+  - Response `200`：`{ "message": "Profile updated" }`
+
+### 2.3 设备管理（用户 JWT）
+- **`POST /api/devices`** — 绑定新设备并签发一次性凭证
+  - Request DTO：`{ "name": "卧室情绪蛋" }`（必填，最长 80 字符）
+  - Response `201`（带响应头 `Cache-Control: no-store`）：
+    ```json
+    { "device_id": 1, "device_token": "egg_9f86d081..." }
+    ```
+    > 注意：`device_token` 明文**仅本次返回**，服务端只保存其 SHA-256 摘要。
+- **`DELETE /api/devices/{id}`** — 撤销设备凭证
+  - 强校验归属（`user_id` + `id`），设置 `revoked_at = NOW()`，此后该设备 Token 立刻失效。
+  - Response `204 No Content`（不存在或非本人设备返回 `404`）
+- **`GET /api/devices/{id}/status`** — 查看设备状态
+  - Response `200`：`{ "online": false, "revoked": false }`
+
+### 2.4 情绪事件幂等上报（设备 Bearer Token）
+- **`POST /api/emotion/upload`** — 上报情绪交互事件
+  - Request DTO（请求体限制 ≤ 128 KB）：
+    ```json
+    {
+      "event_id": "evt-20261224-0001",
+      "occurred_at": "2026-12-24T09:30:00+08:00",
+      "text": "今天数学测验考了满分！",
+      "emotion_label": "happy",
+      "suggestion": "",
+      "audio_path": "",
+      "video_path": "",
+      "network_state": "wifi"
+    }
+    ```
+  - 幂等与冲突语义：
+    - 首次上报 → 写入数据库并返回 `200`：`{ "id": 101, "duplicate": false }`
+    - 断网重传（同 `device_id` + `event_id`，且内容完全一致）→ 返回原记录 `200`：`{ "id": 101, "duplicate": true }`
+    - 篡改重传（同 `device_id` + `event_id`，但时间/文本/情绪标签等字段不同）→ 返回 `409 Conflict`
+
+### 2.5 情绪明细查询与趋势众数统计（用户 JWT）
+- **`GET /api/emotion/all?date=2026-12-24&page=1&page_size=50`** — 历史明细分页
+  - `date` 可选（`YYYY-MM-DD`，按 `Asia/Shanghai` 当日 `[00:00, 次日 00:00)` 过滤）
+  - `page` 默认 `1`（1~1000000），`page_size` 默认 `50`（1~100）
+  - 排序：`occurred_at DESC, id DESC`
+- **`GET /log/user/lastInteraction`** — 获取最近一条情绪交互（等价于分页第 1 条，无记录返回 `404`）
+- **`GET /api/emotion-years`** — 获取用户有记录的年份列表（按 `Asia/Shanghai` 倒序，如 `[2026, 2025]`）
+- **`GET /api/emotions/dominant`** — 情绪众数趋势统计
+  - Query 参数：
+    - 按年：`?filter=year&year=2026` → 按月分桶（`2026-01` ~ `2026-12`）
+    - 按月：`?filter=month&year=2026&month=12` → 按月内周分桶（`Week 1` ~ `Week 6`）
+    - 按周：`?filter=week&year=2026&month=12&week=4` → 按日期分桶（`2026-12-21` ~ `2026-12-27`，裁剪在当月内）
+    - 按日：`?filter=day&year=2026&month=12&day=24` → 按小时分桶（`00:00` ~ `23:00`）
+  - Response `200`：
+    ```json
+    {
+      "data": {
+        "2026-12": { "emotion_label": "happy" }
+      }
+    }
+    ```
+
+---
+
+## 三、阶段 2~4：AI 陪伴对话、多智能体编排、长期记忆与异步日报
+
+### 3.1 实时陪伴对话（设备 Bearer Token）
+- **`POST /api/agent/turns`**（阶段 2 基础版 → 阶段 3 升级为 Graph 编排 → 阶段 4 支持 SSE 流式）
+  - Request DTO：在 `Event` 基础上增加 `"session_key": "sess-001"`（必填，最长 80 字符）
+  - 执行约束：**先落库事件 → 抢占会话租约（释放 DB 连接）→ 执行 Multi-Agent / Tool Calling → 凭租约版本号 fencing 回写结果**
+  - Response `200`：
+    ```json
+    {
+      "run_id": 12,
+      "session_id": 3,
+      "interaction_id": 101,
+      "status": "completed",
+      "reason": "",
+      "steps": 2,
+      "reply": "太棒了！考满分一定付出了很多努力吧～",
+      "persona": "cheerful_egg",
+      "tone": "warm",
+      "asset_id": "anim_happy_jump",
+      "tools": [
+        { "name": "query_recent_emotions", "status": "ok", "duration_ms": 18 }
+      ],
+      "created_at": "2026-12-24T09:30:02+08:00"
+    }
+    ```
+    > 若安全护栏触发或模型超时/格式非法，返回降级结果：`status = "degraded"`、`reason = "timeout" / "safety_guard" / ...`，并保证 `asset_id` 落在白名单内。
+- **`GET /api/agent/runs/{id}`**（用户 JWT）— 查询某次 Agent 运行审计记录与工具调用耗时
+
+### 3.2 长期记忆管理（用户 JWT，阶段 2 基础版 → 阶段 4 接入 `pgvector` + 后台自动提炼）
+- **`GET /api/agent/memories`** — 查看未过期的长期记忆列表
+- **`POST /api/agent/memories`** — 手动写入一条记忆（`{ "interaction_id": 101, "content": "喜欢打羽毛球" }`）
+- **`DELETE /api/agent/memories/{id}`** — 删除（遗忘）指定记忆 → `204`
+- **`PUT /api/agent/memory-preference`** — 开启/暂停自动记忆（`{ "paused": true }`）→ `204`
+
+### 3.3 异步日报与故障重放（用户 JWT，阶段 2/4 完善）
+- **`GET /api/reports/{date}`** — 查询指定日期（`YYYY-MM-DD`）的情绪日报状态（`pending / ready / failed`）与各情绪计数
+- **`POST /api/reports/{date}/retry`** — 失败日报手动重新入队 → `202 Accepted`
+
+---
+
+## 四、暂缓/可选接口（按需后期补充）
+原 Go 项目中还包含社区发帖（`POST /log/community/post`、`GET /log/community/posts`）与设备 WebSocket（`GET /api/device/ws`），为了聚焦求职王牌核心（后端硬核工程 + Multi-Agent），优先把上述主链路打穿，有余力时再按需补齐。

@@ -1,0 +1,62 @@
+spring:
+  application:
+    name: iooi-emotion-egg
+
+  # 数据库连接与 HikariCP 连接池
+  datasource:
+    url: jdbc:postgresql://${DB_HOST:127.0.0.1}:${DB_PORT:15432}/${DB_NAME:emotion_egg}?TimeZone=Asia/Shanghai
+    username: ${DB_USER:postgres}
+    password: ${DB_PASSWORD:postgres}
+    hikari:
+      pool-name: iooi-hikari-pool
+      minimum-idle: 5
+      maximum-pool-size: 20
+      connection-timeout: 5000
+      idle-timeout: 300000
+      max-lifetime: 1800000
+
+  # Flyway：启动时自动按版本号顺序执行 db/migration 下的 SQL 脚本
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+
+  # JPA / Hibernate：由 Flyway 管建表，Hibernate 只做 validate 严格校验实体与表结构一致
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+    properties:
+      hibernate:
+        jdbc:
+          time_zone: Asia/Shanghai
+
+  # Redis 7（默认 Lettuce 非阻塞客户端）
+  data:
+    redis:
+      host: ${REDIS_HOST:127.0.0.1}
+      port: ${REDIS_PORT:26379}
+      password: ${REDIS_PASSWORD:}
+      timeout: 2s
+
+  # JSON 序列化统一时区
+  jackson:
+    time-zone: Asia/Shanghai
+
+server:
+  port: ${SERVER_PORT:18080}
+
+# 业务安全配置（HS256 要求密钥不少于 32 字节；生产环境务必通过 JWT_SECRET 注入强随机值）
+app:
+  jwt:
+    secret: ${JWT_SECRET:iooi-emotion-egg-local-dev-secret-change-in-prod-32bytes!}
+    expire-hours: ${JWT_EXPIRE_HOURS:72}
+
+# Spring Boot Actuator：仅暴露基础健康与元信息端点
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      show-details: when_authorized

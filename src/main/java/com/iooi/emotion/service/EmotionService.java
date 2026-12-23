@@ -8,6 +8,7 @@ import com.iooi.emotion.dto.EmotionUploadRequest;
 import com.iooi.emotion.dto.EmotionUploadResponse;
 import com.iooi.emotion.entity.EmotionInteractionEntity;
 import com.iooi.emotion.repository.EmotionInteractionRepository;
+import com.iooi.report.service.DailyReportOutboxService;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
@@ -33,9 +34,14 @@ public class EmotionService {
     private static final int MAX_PAGE_SIZE = 100;
 
     private final EmotionInteractionRepository repository;
+    private final DailyReportOutboxService dailyReportOutboxService;
 
-    public EmotionService(EmotionInteractionRepository repository) {
+    public EmotionService(
+            EmotionInteractionRepository repository,
+            DailyReportOutboxService dailyReportOutboxService
+    ) {
         this.repository = repository;
+        this.dailyReportOutboxService = dailyReportOutboxService;
     }
 
     /**
@@ -92,6 +98,8 @@ public class EmotionService {
                 sessionKey
         );
         if (insertedId.isPresent()) {
+            // 事件与合并型 Outbox 日报任务同事务落库：Redis 即使挂掉也绝不丢失日报聚合任务
+            dailyReportOutboxService.markReportDirty(userId, req.occurredAt());
             return new EmotionUploadResponse(insertedId.get(), false);
         }
 

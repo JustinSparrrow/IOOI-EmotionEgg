@@ -17,6 +17,11 @@ public interface EmotionInteractionRepository
         extends JpaRepository<EmotionInteractionEntity, Long>, EmotionInteractionRepositoryCustom {
 
     /**
+     * 按主键与所属用户联合查询单条情绪记录（用于记忆关联事件时防跨用户越权引用）。
+     */
+    Optional<EmotionInteractionEntity> findByIdAndUserId(Long id, Long userId);
+
+    /**
      * 按唯一键 {@code (device_id, event_id)} 查回已有事件，用于幂等重复返回或 409 冲突比对。
      */
     Optional<EmotionInteractionEntity> findByDeviceIdAndEventId(Long deviceId, String eventId);

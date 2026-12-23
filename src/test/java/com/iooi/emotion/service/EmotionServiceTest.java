@@ -4,6 +4,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.iooi.common.web.ApiException;
@@ -13,6 +15,7 @@ import com.iooi.emotion.dto.EmotionUploadRequest;
 import com.iooi.emotion.dto.EmotionUploadResponse;
 import com.iooi.emotion.entity.EmotionInteractionEntity;
 import com.iooi.emotion.repository.EmotionInteractionRepository;
+import com.iooi.report.service.DailyReportOutboxService;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Optional;
@@ -35,11 +38,14 @@ class EmotionServiceTest {
     @Mock
     private EmotionInteractionRepository repository;
 
+    @Mock
+    private DailyReportOutboxService dailyReportOutboxService;
+
     private EmotionService emotionService;
 
     @BeforeEach
     void setUp() {
-        emotionService = new EmotionService(repository);
+        emotionService = new EmotionService(repository, dailyReportOutboxService);
     }
 
     @Test
@@ -57,6 +63,8 @@ class EmotionServiceTest {
 
         assertThat(resp.id()).isEqualTo(101L);
         assertThat(resp.duplicate()).isFalse();
+        // 首次写入成功必须在同事务标记当日日报 Outbox 为脏
+        verify(dailyReportOutboxService).markReportDirty(42L, occurredAt);
     }
 
     @Test
@@ -77,6 +85,8 @@ class EmotionServiceTest {
 
         assertThat(resp.id()).isEqualTo(101L);
         assertThat(resp.duplicate()).isTrue();
+        // 幂等重传不重复推进日报版本号
+        verify(dailyReportOutboxService, never()).markReportDirty(any(), any());
     }
 
     @Test

@@ -8,6 +8,7 @@ import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.UserMessage;
+import org.springframework.ai.chat.prompt.ChatOptions;
 import tools.jackson.databind.ObjectMapper;
 
 /**
@@ -48,7 +49,12 @@ public class SpringAiChatLlmGateway implements LlmGateway {
                 spec = spec.tools(request.toolCallbacks().toArray());
             }
 
-            // 3. 发送本轮用户输入并获取原始模型回复
+            // 3. 按角色动态覆盖 Spring AI ChatOptions（如乐乐 0.85 更活泼、怕怕 0.45 更严谨，跨厂商通用）
+            if (request.temperatureOverride() != null) {
+                spec = spec.options(ChatOptions.builder().temperature(request.temperatureOverride()));
+            }
+
+            // 4. 发送本轮用户输入并获取原始模型回复
             String rawContent = spec.user(request.userMessage())
                     .call()
                     .content();

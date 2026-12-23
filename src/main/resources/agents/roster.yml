@@ -1,0 +1,75 @@
+# =====================================================================
+# IOOI 情绪蛋 — 可配置多智能体角色花名册（零改代码即可替换整套主题！）
+#
+# 给学弟学妹二次开发说明：
+#   只需修改本文件与 personas/*.txt，即可把“头脑特工队情绪讨论”
+#   一键改成“学习督促团”、“历史名人辩论蛋”或任意多角色交互主题，
+#   无需修改任何一行 Java 代码！
+# =====================================================================
+
+# 每轮对话默认最多接力发言的小人数量（后端代码还会强制硬锁上限 <= 3，防自嗨烧额度）
+max_speakers_per_turn: 2
+
+# 全体角色共享的底线规则文件（位于 classpath 下）
+base_rules_file: agents/base-rules.txt
+
+roles:
+  - id: joy
+    name: 乐乐
+    aliases: [乐乐, 开心果, joy, 快乐]
+    prompt_file: agents/personas/joy.txt
+    temperature: 0.85
+    led_color: "#FFD166"
+    default_asset: anim_happy_jump
+    tone: energetic
+    voice:
+      voice_id: zh_female_bright
+      speed: 1.08
+      pitch: "+2st"
+    primary_emotions: [happy, surprise, neutral]
+    followup_ids: [sadness, fear, anger]
+
+  - id: sadness
+    name: 忧忧
+    aliases: [忧忧, 蓝蓝, sadness, 难过]
+    prompt_file: agents/personas/sadness.txt
+    temperature: 0.65
+    led_color: "#64B5F6"
+    default_asset: anim_hug_warm
+    tone: empathetic
+    voice:
+      voice_id: zh_female_gentle
+      speed: 0.92
+      pitch: "-1st"
+    primary_emotions: [sad]
+    followup_ids: [joy, fear, anger]
+
+  - id: anger
+    name: 怒怒
+    aliases: [怒怒, 小火, anger, 生气]
+    prompt_file: agents/personas/anger.txt
+    temperature: 0.85
+    led_color: "#FF6B6B"
+    default_asset: anim_calm_breathe
+    tone: bold
+    voice:
+      voice_id: zh_male_passionate
+      speed: 1.12
+      pitch: "-2st"
+    primary_emotions: [angry, disgust]
+    followup_ids: [sadness, fear, joy]
+
+  - id: fear
+    name: 怕怕
+    aliases: [怕怕, 小心, fear, 紧张]
+    prompt_file: agents/personas/fear.txt
+    temperature: 0.45
+    led_color: "#B388FF"
+    default_asset: anim_curious_tilt
+    tone: cautious
+    voice:
+      voice_id: zh_male_nervous
+      speed: 1.02
+      pitch: "+1st"
+    primary_emotions: [fear]
+    followup_ids: [joy, sadness, anger]

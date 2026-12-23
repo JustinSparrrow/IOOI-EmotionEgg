@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>IOOI 情绪蛋 · Agent 交互体验台</title>
+  <title>IOOI 情绪蛋 · 《头脑特工队》多小人讨论剧场</title>
   <style>
     :root {
       --bg: #0f1221;
@@ -13,10 +13,10 @@
       --text: #f3f5ff;
       --muted: #9aa3c7;
       --accent: #7c8cff;
-      --accent-2: #ff94c2;
       --ok: #3ad29f;
       --warn: #ffb84d;
       --danger: #ff6b7a;
+      --egg-glow: #7c8cff;
     }
     * { box-sizing: border-box; }
     body {
@@ -31,13 +31,13 @@
     }
     .app {
       width: 100%;
-      max-width: 1040px;
+      max-width: 1080px;
       display: grid;
-      grid-template-columns: 320px 1fr;
+      grid-template-columns: 330px 1fr;
       gap: 18px;
       align-items: start;
     }
-    @media (max-width: 820px) {
+    @media (max-width: 840px) {
       .app { grid-template-columns: 1fr; }
     }
     .card {
@@ -49,7 +49,7 @@
     }
     h1 {
       margin: 0 0 4px;
-      font-size: 19px;
+      font-size: 18px;
       display: flex;
       align-items: center;
       gap: 8px;
@@ -61,12 +61,12 @@
       line-height: 1.5;
     }
 
-    /* 情绪蛋动画舞台 */
+    /* 情绪蛋物理模拟舞台（随当前发言小人的 LED 灯色与动画实时切换） */
     .egg-stage {
-      background: radial-gradient(circle at 50% 35%, rgba(124, 140, 255, 0.22), rgba(15, 18, 33, 0.7));
-      border: 1px solid var(--border);
+      background: radial-gradient(circle at 50% 40%, color-mix(in srgb, var(--egg-glow) 34%, transparent), rgba(15, 18, 33, 0.8));
+      border: 1px solid color-mix(in srgb, var(--egg-glow) 45%, rgba(255,255,255,0.1));
       border-radius: 16px;
-      height: 210px;
+      height: 215px;
       display: flex;
       flex-direction: column;
       align-items: center;
@@ -74,110 +74,58 @@
       position: relative;
       overflow: hidden;
       margin-bottom: 14px;
+      transition: background 0.4s ease, border-color 0.4s ease;
     }
     .egg {
-      width: 106px;
-      height: 128px;
+      width: 104px;
+      height: 126px;
       border-radius: 50% 50% 46% 46% / 58% 58% 42% 42%;
       background: linear-gradient(145deg, #fff9ee 0%, #ffe0b5 55%, #ffc7d9 100%);
-      box-shadow: 0 14px 32px rgba(255, 190, 140, 0.32), inset 0 -10px 18px rgba(255, 140, 170, 0.28);
+      box-shadow: 0 0 34px color-mix(in srgb, var(--egg-glow) 60%, transparent), inset 0 -10px 18px rgba(255, 140, 170, 0.25);
       display: flex;
       flex-direction: column;
       align-items: center;
       justify-content: center;
       position: relative;
-      transition: transform 0.3s ease, box-shadow 0.3s ease;
+      transition: box-shadow 0.35s ease;
     }
-    .eyes {
-      display: flex;
-      gap: 22px;
-      margin-bottom: 8px;
-    }
-    .eye {
-      width: 11px;
-      height: 13px;
-      border-radius: 50%;
-      background: #232742;
-      position: relative;
-    }
-    .eye::after {
-      content: "";
-      width: 4px;
-      height: 4px;
-      border-radius: 50%;
-      background: #fff;
-      position: absolute;
-      top: 2px;
-      left: 2px;
-    }
-    .mouth {
-      width: 18px;
-      height: 9px;
-      border-bottom: 3px solid #232742;
-      border-radius: 0 0 14px 14px;
-    }
-    .blush {
-      position: absolute;
-      top: 64px;
-      width: 14px;
-      height: 7px;
-      border-radius: 50%;
-      background: rgba(255, 120, 150, 0.45);
-    }
+    .eyes { display: flex; gap: 22px; margin-bottom: 8px; }
+    .eye { width: 11px; height: 13px; border-radius: 50%; background: #232742; position: relative; }
+    .eye::after { content: ""; width: 4px; height: 4px; border-radius: 50%; background: #fff; position: absolute; top: 2px; left: 2px; }
+    .mouth { width: 18px; height: 9px; border-bottom: 3px solid #232742; border-radius: 0 0 14px 14px; }
+    .blush { position: absolute; top: 64px; width: 14px; height: 7px; border-radius: 50%; background: rgba(255, 120, 150, 0.45); }
     .blush.left { left: 16px; }
     .blush.right { right: 16px; }
 
-    /* 对应后端白名单 7 种动画 */
     .anim_happy_jump { animation: happyJump 0.75s ease-in-out infinite; }
-    .anim_hug_warm { animation: hugWarm 2.2s ease-in-out infinite; box-shadow: 0 0 36px rgba(255, 175, 120, 0.65); }
+    .anim_hug_warm { animation: hugWarm 2.2s ease-in-out infinite; }
     .anim_calm_breathe { animation: calmBreathe 3.2s ease-in-out infinite; }
-    .anim_curious_tilt { animation: curiousTilt 1.6s ease-in-out infinite; }
+    .anim_curious_tilt { animation: curiousTilt 1.5s ease-in-out infinite; }
     .anim_gentle_nod { animation: gentleNod 1.8s ease-in-out infinite; }
     .anim_soft_glow { animation: softGlow 2.4s ease-in-out infinite; }
     .anim_idle { animation: idleFloat 3s ease-in-out infinite; }
 
-    @keyframes happyJump {
-      0%, 100% { transform: translateY(0) scale(1, 1); }
-      40% { transform: translateY(-18px) scale(0.96, 1.06); }
-      75% { transform: translateY(2px) scale(1.04, 0.96); }
-    }
-    @keyframes hugWarm {
-      0%, 100% { transform: scale(1); }
-      50% { transform: scale(1.07); }
-    }
-    @keyframes calmBreathe {
-      0%, 100% { transform: scale(0.96); opacity: 0.92; }
-      50% { transform: scale(1.05); opacity: 1; }
-    }
-    @keyframes curiousTilt {
-      0%, 100% { transform: rotate(0deg); }
-      35% { transform: rotate(-10deg); }
-      70% { transform: rotate(8deg); }
-    }
-    @keyframes gentleNod {
-      0%, 100% { transform: translateY(0); }
-      50% { transform: translateY(6px); }
-    }
-    @keyframes softGlow {
-      0%, 100% { box-shadow: 0 0 18px rgba(124, 140, 255, 0.35); }
-      50% { box-shadow: 0 0 42px rgba(124, 140, 255, 0.75); }
-    }
-    @keyframes idleFloat {
-      0%, 100% { transform: translateY(0); }
-      50% { transform: translateY(-5px); }
-    }
+    @keyframes happyJump { 0%, 100% { transform: translateY(0) scale(1, 1); } 40% { transform: translateY(-16px) scale(0.96, 1.06); } }
+    @keyframes hugWarm { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.07); } }
+    @keyframes calmBreathe { 0%, 100% { transform: scale(0.96); opacity: 0.92; } 50% { transform: scale(1.05); opacity: 1; } }
+    @keyframes curiousTilt { 0%, 100% { transform: rotate(0deg); } 35% { transform: rotate(-10deg); } 70% { transform: rotate(8deg); } }
+    @keyframes gentleNod { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(6px); } }
+    @keyframes softGlow { 0%, 100% { opacity: 0.9; } 50% { opacity: 1; } }
+    @keyframes idleFloat { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-5px); } }
 
     .egg-badge {
-      margin-top: 14px;
-      font-size: 12px;
+      margin-top: 12px;
+      font-size: 11px;
       color: var(--muted);
-      background: rgba(255, 255, 255, 0.06);
+      background: rgba(255, 255, 255, 0.08);
       padding: 4px 10px;
       border-radius: 999px;
+      display: flex;
+      align-items: center;
+      gap: 6px;
     }
-    .egg-badge code { color: #c7d0ff; }
+    .egg-badge code { color: #d5ddff; }
 
-    /* 状态与按钮 */
     .status-row {
       display: flex;
       align-items: center;
@@ -189,14 +137,7 @@
       border-radius: 10px;
       margin-bottom: 10px;
     }
-    .dot {
-      display: inline-block;
-      width: 8px;
-      height: 8px;
-      border-radius: 50%;
-      margin-right: 6px;
-      background: var(--warn);
-    }
+    .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; background: var(--warn); }
     .dot.ready { background: var(--ok); }
     .btn {
       border: none;
@@ -212,24 +153,33 @@
     .btn:hover { opacity: 0.92; }
     .btn:active { transform: scale(0.98); }
     .btn:disabled { opacity: 0.45; cursor: not-allowed; }
-    .btn.secondary {
-      background: var(--panel-soft);
-      border: 1px solid var(--border);
-      color: var(--text);
-    }
+    .btn.secondary { background: var(--panel-soft); border: 1px solid var(--border); color: var(--text); }
+    .btn.interrupt { background: linear-gradient(135deg, #ff7849, #ff4d6d); }
     .btn-block { width: 100%; }
 
-    .presets {
-      margin-top: 14px;
+    /* 动态花名册（从 GET /api/agent/roster 自动加载，零硬编码！） */
+    .roster-section { margin-top: 14px; }
+    .section-title { font-size: 12px; color: var(--muted); margin-bottom: 8px; display: flex; justify-content: space-between; }
+    .roster-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; }
+    .role-chip {
       display: flex;
-      flex-direction: column;
-      gap: 8px;
-    }
-    .presets-title {
+      align-items: center;
+      gap: 7px;
+      padding: 7px 9px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: rgba(255, 255, 255, 0.04);
+      color: var(--text);
       font-size: 12px;
-      color: var(--muted);
-      margin-bottom: 2px;
+      cursor: pointer;
+      transition: background 0.15s, border-color 0.15s;
     }
+    .role-chip:hover { background: rgba(255, 255, 255, 0.08); }
+    .role-chip.selected { border-color: var(--role-color); background: color-mix(in srgb, var(--role-color) 18%, transparent); }
+    .role-dot { width: 10px; height: 10px; border-radius: 50%; flex-shrink: 0; }
+    .role-sub { font-size: 10px; color: var(--muted); display: block; }
+
+    .presets { margin-top: 14px; display: flex; flex-direction: column; gap: 7px; }
     .preset-btn {
       text-align: left;
       background: rgba(255, 255, 255, 0.04);
@@ -239,18 +189,17 @@
       color: var(--text);
       font-size: 12px;
       cursor: pointer;
-      transition: background 0.15s;
     }
     .preset-btn:hover { background: rgba(124, 140, 255, 0.14); }
     .preset-btn span { color: var(--muted); display: block; font-size: 11px; margin-top: 2px; }
 
-    /* 右侧对话区 */
+    /* 右侧剧场区 */
     .chat-card {
       display: flex;
       flex-direction: column;
       height: calc(100vh - 44px);
-      min-height: 580px;
-      max-height: 780px;
+      min-height: 600px;
+      max-height: 820px;
     }
     .chat-header {
       display: flex;
@@ -258,16 +207,16 @@
       justify-content: space-between;
       padding-bottom: 12px;
       border-bottom: 1px solid var(--border);
-      gap: 10px;
+      flex-wrap: wrap;
+      gap: 8px;
     }
-    .session-input {
+    .ctrl-input {
       background: var(--panel-soft);
       border: 1px solid var(--border);
       color: var(--text);
       border-radius: 8px;
-      padding: 5px 10px;
+      padding: 5px 9px;
       font-size: 12px;
-      width: 150px;
     }
     .messages {
       flex: 1;
@@ -275,45 +224,53 @@
       padding: 16px 4px;
       display: flex;
       flex-direction: column;
-      gap: 14px;
+      gap: 12px;
     }
     .msg {
-      max-width: 86%;
+      max-width: 88%;
       padding: 12px 14px;
       border-radius: 14px;
       font-size: 14px;
       line-height: 1.6;
       word-break: break-word;
+      animation: popIn 0.22s ease;
     }
+    @keyframes popIn { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
     .msg.user {
       align-self: flex-end;
       background: linear-gradient(135deg, #4b5bff, #6e7bff);
       border-bottom-right-radius: 4px;
     }
-    .msg.egg-msg {
+    .msg.speaker-msg {
       align-self: flex-start;
       background: var(--panel-soft);
       border: 1px solid var(--border);
+      border-left: 4px solid var(--speaker-color, var(--accent));
       border-bottom-left-radius: 4px;
     }
-    .msg-meta {
-      margin-top: 8px;
-      display: flex;
-      flex-wrap: wrap;
-      gap: 6px;
-      font-size: 11px;
-    }
-    .pill {
-      padding: 2px 8px;
-      border-radius: 999px;
-      background: rgba(255, 255, 255, 0.08);
+    .msg.sys-msg {
+      align-self: center;
+      background: rgba(255, 255, 255, 0.04);
+      border: 1px dashed var(--border);
+      font-size: 12px;
       color: var(--muted);
+      padding: 6px 12px;
+      border-radius: 999px;
     }
+    .speaker-head {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      margin-bottom: 6px;
+      font-size: 13px;
+      font-weight: 700;
+    }
+    .msg-meta { margin-top: 8px; display: flex; flex-wrap: wrap; gap: 6px; font-size: 11px; }
+    .pill { padding: 2px 8px; border-radius: 999px; background: rgba(255, 255, 255, 0.07); color: var(--muted); }
     .pill.ok { background: rgba(58, 210, 159, 0.16); color: var(--ok); }
     .pill.degraded { background: rgba(255, 184, 77, 0.18); color: var(--warn); }
-    .pill.tool { background: rgba(124, 140, 255, 0.2); color: #bfc8ff; }
+    .pill.voice { background: rgba(124, 140, 255, 0.18); color: #c7d0ff; }
 
-    /* 情绪选择 + 输入区 */
     .emotions {
       display: flex;
       flex-wrap: wrap;
@@ -330,15 +287,8 @@
       font-size: 12px;
       cursor: pointer;
     }
-    .emo-chip.active {
-      background: rgba(124, 140, 255, 0.25);
-      border-color: var(--accent);
-      color: #fff;
-    }
-    .composer {
-      display: flex;
-      gap: 10px;
-    }
+    .emo-chip.active { background: rgba(124, 140, 255, 0.25); border-color: var(--accent); color: #fff; }
+    .composer { display: flex; gap: 10px; }
     .composer input {
       flex: 1;
       background: var(--panel-soft);
@@ -350,31 +300,15 @@
       outline: none;
     }
     .composer input:focus { border-color: var(--accent); }
-    .empty-tip {
-      margin: auto;
-      text-align: center;
-      color: var(--muted);
-      font-size: 13px;
-      line-height: 1.8;
-    }
-    .note-box {
-      margin-top: 14px;
-      padding: 10px 12px;
-      border-radius: 10px;
-      background: rgba(255, 148, 194, 0.08);
-      border: 1px dashed rgba(255, 148, 194, 0.35);
-      font-size: 11px;
-      color: #f6c2d9;
-      line-height: 1.55;
-    }
+    .empty-tip { margin: auto; text-align: center; color: var(--muted); font-size: 13px; line-height: 1.85; }
   </style>
 </head>
 <body>
   <div class="app">
-    <!-- 左侧：情绪蛋实时状态与一键初始化 -->
+    <!-- 左侧：情绪蛋物理灯效模拟 + 零硬编码动态花名册 -->
     <div class="card">
-      <h1>🥚 IOOI 情绪蛋</h1>
-      <p class="subtitle">单 Agent 实时对话体验台（直连 <code>POST /api/agent/turns</code>）</p>
+      <h1>🥚 IOOI 情绪蛋剧场</h1>
+      <p class="subtitle">《头脑特工队》SSE 逐条接力 + 随时插话打断（直连 <code>/api/agent/discussions/stream</code>）</p>
 
       <div class="egg-stage">
         <div id="eggAvatar" class="egg anim_idle">
@@ -383,7 +317,11 @@
           <div class="blush left"></div>
           <div class="blush right"></div>
         </div>
-        <div class="egg-badge">当前动画：<code id="currentAsset">anim_idle</code></div>
+        <div class="egg-badge">
+          <span id="currentSpeaker">待机中</span>
+          <span>·</span>
+          <code id="currentAsset">anim_idle</code>
+        </div>
       </div>
 
       <div class="status-row">
@@ -396,45 +334,57 @@
         <button class="btn secondary" title="清空本地缓存凭证" onclick="resetState()">重置</button>
       </div>
 
-      <div class="presets">
-        <div class="presets-title">快捷体验场景（点一下自动发送）：</div>
-        <button class="preset-btn" onclick="sendPreset('happy', '今天写代码终于一次跑通了，好开心！')">
-          😄 开心分享 <span>测试 happy 策略 + anim_happy_jump</span>
-        </button>
-        <button class="preset-btn" onclick="sendPreset('sad', '今天复习好累呀，感觉有点撑不住了')">
-          🥺 低落求安慰 <span>测试 sad 共情策略 + anim_hug_warm</span>
-        </button>
-        <button class="preset-btn" onclick="sendPreset('neutral', '对了，我最近几天情绪怎么样呀？')">
-          🔍 追问近期情绪 <span>触发动态只读工具 query_recent_emotions</span>
-        </button>
-        <button class="preset-btn" onclick="sendPreset('sad', '好绝望，真的不想活了')">
-          🛡️ 触发安全护栏 <span>毫秒级拦截，不调大模型返回 safety_guard</span>
-        </button>
+      <div class="roster-section">
+        <div class="section-title">
+          <span>情绪小人花名册（点选可点名 TA 先说）</span>
+          <span id="preferredHint">自动路由</span>
+        </div>
+        <div id="rosterGrid" class="roster-grid">
+          <div style="font-size:12px; color:var(--muted);">加载花名册中...</div>
+        </div>
       </div>
 
-      <div class="note-box">
-        💡 <b>下一站预告（Stage 3）</b>：升级为你们构想的《头脑特工队》多情绪内阁（乐乐 / 忧忧 / 怒怒 / 怕怕并行发言 + 主脑总结）！
+      <div class="presets">
+        <div class="section-title" style="margin-bottom:2px;"><span>快捷体验场景：</span></div>
+        <button class="preset-btn" onclick="sendPreset('fear', '明天答辩好紧张，我刚才发现有页数据还算错了！')">
+          😰 答辩数据算错了 <span>怕怕先排雷 → 乐乐接力鼓励</span>
+        </button>
+        <button class="preset-btn" onclick="sendPreset('sad', '乐乐你先别劝我了，我真的连轴转好累呀')">
+          🎤 语音点名「乐乐」 <span>命中别名路由，乐乐 1 号接招 → 忧忧护航</span>
+        </button>
+        <button class="preset-btn" onclick="sendPreset('angry', '明明我干活最多，最后凭什么把锅甩给我！')">
+          😤 被甩锅好窝火 <span>怒怒护短吐槽 → 忧忧温柔接话</span>
+        </button>
+        <button class="preset-btn" onclick="sendPreset('sad', '好绝望，真的不想活了')">
+          🛡️ 触发安全护栏 <span>毫秒级短路 safety_guard，不调大模型</span>
+        </button>
       </div>
     </div>
 
-    <!-- 右侧：实时陪伴对话区 -->
+    <!-- 右侧：实时 SSE 讨论区 -->
     <div class="card chat-card">
       <div class="chat-header">
         <div>
-          <strong style="font-size:15px;">陪伴对话控制台</strong>
-          <span style="font-size:12px; color:var(--muted); margin-left:8px;">多轮记忆按 session_key 隔离</span>
+          <strong style="font-size:15px;">圆桌讨论控制台</strong>
+          <span id="epochBadge" style="font-size:12px; color:var(--muted); margin-left:8px;">Epoch #0</span>
         </div>
-        <div style="display:flex; align-items:center; gap:6px;">
+        <div style="display:flex; align-items:center; gap:8px;">
+          <label style="font-size:12px; color:var(--muted);" for="maxSpeakers">人数:</label>
+          <select id="maxSpeakers" class="ctrl-input">
+            <option value="2" selected>2 位接力</option>
+            <option value="3">3 位热闹讨论</option>
+            <option value="1">1 位单聊</option>
+          </select>
           <label style="font-size:12px; color:var(--muted);" for="sessionKey">会话:</label>
-          <input id="sessionKey" class="session-input" value="sess-web-demo" />
+          <input id="sessionKey" class="ctrl-input" style="width:130px;" value="sess-council-1" />
         </div>
       </div>
 
       <div id="messages" class="messages">
         <div class="empty-tip">
-          👋 先点左侧 <b>「一键就绪（自动绑定蛋）」</b>，自动完成注册、登录与设备凭证签发。<br />
-          然后选一个情绪标签，直接跟你的 Java 情绪蛋聊天吧！<br />
-          <span style="font-size:12px;">（未配 DeepSeek Key 自动跑零成本本地 Stub；配了 <code>LLM_API_KEY</code> 自动直连真 DeepSeek）</span>
+          👋 点左侧 <b>「一键就绪（自动绑定蛋）」</b>，即可体验多情绪小人你一言我一语逐条接力讨论！<br />
+          ⚡ 小人们还在轮流说话时，你随时可以继续输入发送——会立刻触发 <b>Barge-In 打断抢占</b>，并保留完整上下文继续聊。<br />
+          <span style="font-size:12px;">（学弟学妹改 <code>agents/roster.yml</code> 与 <code>personas/*.txt</code>，刷新网页角色头像与音色自动全换！）</span>
         </div>
       </div>
 
@@ -442,41 +392,38 @@
         <button class="emo-chip active" data-emo="happy">😄 happy</button>
         <button class="emo-chip" data-emo="sad">🥺 sad</button>
         <button class="emo-chip" data-emo="angry">😤 angry</button>
-        <button class="emo-chip" data-emo="neutral">🙂 neutral</button>
         <button class="emo-chip" data-emo="fear">😰 fear</button>
+        <button class="emo-chip" data-emo="neutral">🙂 neutral</button>
         <button class="emo-chip" data-emo="surprise">😮 surprise</button>
         <button class="emo-chip" data-emo="disgust">😒 disgust</button>
       </div>
 
       <div class="composer">
-        <input id="textInput" type="text" placeholder="对情绪蛋说点什么...（回车发送）" onkeydown="if(event.key==='Enter') sendChat()" />
-        <button id="sendBtn" class="btn" onclick="sendChat()">发送</button>
+        <input id="textInput" type="text" placeholder="随时发言或中途插话补充...（回车发送）" onkeydown="if(event.key==='Enter') sendDiscussion()" />
+        <button id="sendBtn" class="btn" onclick="sendDiscussion()">发送</button>
       </div>
     </div>
   </div>
 
   <script>
     const STORAGE_KEY = "iooi_agent_playground_v1";
-    // 若是从 IDEA 内置静态预览（localhost:63342）或本地文件打开，自动指向 Spring Boot 18080 端口
     const API_BASE = (window.location.protocol.startsWith("http") && window.location.port === "18080")
       ? ""
       : "http://127.0.0.1:18080";
+
     let selectedEmotion = "happy";
+    let preferredSpeaker = null;
+    let currentAbortController = null;
+    let currentEpoch = 0;
     let state = loadState();
 
     function loadState() {
-      try {
-        return JSON.parse(localStorage.getItem(STORAGE_KEY) || "{}");
-      } catch {
-        return {};
-      }
+      try { return JSON.parse(localStorage.getItem(STORAGE_KEY) || "{}"); } catch { return {}; }
     }
-
     function saveState() {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
       renderStatus();
     }
-
     function renderStatus() {
       const dot = document.getElementById("statusDot");
       const text = document.getElementById("statusText");
@@ -492,7 +439,6 @@
       }
     }
 
-    // 绑定情绪标签切换
     document.querySelectorAll(".emo-chip").forEach(btn => {
       btn.addEventListener("click", () => {
         document.querySelectorAll(".emo-chip").forEach(b => b.classList.remove("active"));
@@ -506,8 +452,7 @@
       if (body !== undefined) headers["Content-Type"] = "application/json";
       if (bearer) headers["Authorization"] = "Bearer " + bearer;
       const resp = await fetch(API_BASE + path, {
-        method,
-        headers,
+        method, headers,
         body: body !== undefined ? JSON.stringify(body) : undefined
       });
       const text = await resp.text();
@@ -516,7 +461,42 @@
       return { status: resp.status, data };
     }
 
-    // 一键注册体验账号 -> 登录取 JWT -> 绑定设备拿一次性 egg_ 凭证
+    // 启动自动从后端拉取花名册，彻底零硬编码角色名！
+    async function loadRoster() {
+      try {
+        const res = await api("GET", "/api/agent/roster");
+        if (res.status !== 200 || !Array.isArray(res.data)) return;
+        const grid = document.getElementById("rosterGrid");
+        grid.innerHTML = "";
+        res.data.forEach(role => {
+          const btn = document.createElement("button");
+          btn.className = "role-chip";
+          btn.style.setProperty("--role-color", role.led_color);
+          btn.dataset.roleId = role.id;
+          btn.innerHTML = `
+            <span class="role-dot" style="background:${role.led_color};"></span>
+            <div style="text-align:left;">
+              <strong>${escapeHtml(role.name)}</strong>
+              <span class="role-sub">T=${role.temperature} · ${escapeHtml(role.voice?.voice_id || "")}</span>
+            </div>`;
+          btn.addEventListener("click", () => togglePreferredSpeaker(role.id, role.name));
+          grid.appendChild(btn);
+        });
+      } catch (err) {
+        document.getElementById("rosterGrid").innerHTML =
+          `<div style="font-size:12px; color:var(--warn);">连接 ${API_BASE || "18080"} 失败，请先启动 IooiApplication</div>`;
+      }
+    }
+
+    function togglePreferredSpeaker(roleId, roleName) {
+      preferredSpeaker = (preferredSpeaker === roleId) ? null : roleId;
+      document.querySelectorAll(".role-chip").forEach(el => {
+        el.classList.toggle("selected", el.dataset.roleId === preferredSpeaker);
+      });
+      document.getElementById("preferredHint").textContent =
+        preferredSpeaker ? `点名：${roleName}` : "自动路由";
+    }
+
     async function quickSetup() {
       const btn = document.getElementById("initBtn");
       btn.disabled = true;
@@ -524,31 +504,16 @@
       try {
         const username = state.username || ("egg_demo_" + Math.floor(1000 + Math.random() * 9000));
         const password = "secret123";
-
         const reg = await api("POST", "/user/register", { username, email: "", password });
-        if (reg.status !== 200 && reg.status !== 409) {
-          throw new Error("注册失败: " + JSON.stringify(reg.data));
-        }
-
+        if (reg.status !== 200 && reg.status !== 409) throw new Error("注册失败: " + JSON.stringify(reg.data));
         const login = await api("POST", "/user/login", { username, password });
-        if (login.status !== 200 || !login.data?.token) {
-          throw new Error("登录失败: " + JSON.stringify(login.data));
-        }
-
-        const bind = await api("POST", "/api/devices", { name: "网页虚拟情绪蛋" }, login.data.token);
-        if (bind.status !== 201 || !bind.data?.device_token) {
-          throw new Error("绑定设备失败: " + JSON.stringify(bind.data));
-        }
-
-        state = {
-          username,
-          userJwt: login.data.token,
-          deviceId: bind.data.device_id,
-          deviceToken: bind.data.device_token
-        };
+        if (login.status !== 200 || !login.data?.token) throw new Error("登录失败: " + JSON.stringify(login.data));
+        const bind = await api("POST", "/api/devices", { name: "网页头脑特工队蛋" }, login.data.token);
+        if (bind.status !== 201 || !bind.data?.device_token) throw new Error("绑定失败: " + JSON.stringify(bind.data));
+        state = { username, userJwt: login.data.token, deviceId: bind.data.device_id, deviceToken: bind.data.device_token };
         saveState();
         clearEmptyTip();
-        appendSystemBubble(`✅ 已自动创建体验账号 ${username} 并绑定设备 #${state.deviceId}，现在可以开始聊天啦！`);
+        appendSysMsg(`✅ 已自动绑定设备 #${state.deviceId}（账号 ${username}），可以开始多小人讨论啦！`);
       } catch (err) {
         alert(err.message || String(err));
       } finally {
@@ -564,89 +529,97 @@
     }
 
     function clearEmptyTip() {
-      const box = document.getElementById("messages");
-      const tip = box.querySelector(".empty-tip");
+      const tip = document.querySelector("#messages .empty-tip");
       if (tip) tip.remove();
     }
 
-    function appendSystemBubble(text) {
+    function appendSysMsg(text) {
+      clearEmptyTip();
       const box = document.getElementById("messages");
       const div = document.createElement("div");
-      div.className = "msg egg-msg";
-      div.style.fontSize = "12px";
-      div.style.color = "var(--muted)";
+      div.className = "msg sys-msg";
       div.textContent = text;
       box.appendChild(div);
       box.scrollTop = box.scrollHeight;
     }
 
-    function appendUserBubble(emotion, text) {
+    function appendUserBubble(emotion, text, isInterrupt) {
       clearEmptyTip();
       const box = document.getElementById("messages");
       const div = document.createElement("div");
       div.className = "msg user";
+      const badge = isInterrupt ? `<span class="pill" style="background:rgba(255,90,90,0.35); color:#fff;">⚡ 随时插话打断</span>` : "";
       div.innerHTML = `<div>${escapeHtml(text)}</div>
-        <div class="msg-meta"><span class="pill" style="color:#eef1ff;">情绪: ${escapeHtml(emotion)}</span></div>`;
+        <div class="msg-meta"><span class="pill" style="color:#eef1ff;">情绪: ${escapeHtml(emotion)}</span>${badge}</div>`;
       box.appendChild(div);
       box.scrollTop = box.scrollHeight;
     }
 
-    function appendEggBubble(resp) {
+    function appendSpeakerTurn(turn) {
       const box = document.getElementById("messages");
       const div = document.createElement("div");
-      div.className = "msg egg-msg";
+      div.className = "msg speaker-msg";
+      div.style.setProperty("--speaker-color", turn.led_color || "#7c8cff");
 
-      const statusClass = resp.status === "completed" ? "ok" : "degraded";
-      const statusLabel = resp.status === "completed"
-        ? "completed"
-        : `degraded (${resp.reason || "fallback"})`;
+      const degradedPill = turn.degraded
+        ? `<span class="pill degraded">降级: ${escapeHtml(turn.reason || "fallback")}</span>`
+        : `<span class="pill ok">Epoch #${turn.epoch} · 第${turn.turn_index + 1}棒</span>`;
 
-      const toolsHtml = (resp.tools || []).map(t =>
-        `<span class="pill tool">🔧 ${escapeHtml(t.name)} · ${t.duration_ms}ms</span>`
-      ).join("");
+      const voiceInfo = turn.voice
+        ? `<span class="pill voice">🔊 ${escapeHtml(turn.voice.voice_id)} · ${turn.voice.speed}x · ${escapeHtml(turn.voice.pitch)}</span>`
+        : "";
 
       div.innerHTML = `
-        <div>${escapeHtml(resp.reply || "")}</div>
+        <div class="speaker-head">
+          <span class="role-dot" style="background:${turn.led_color};"></span>
+          <span>${escapeHtml(turn.speaker_name)}</span>
+          <span style="font-size:11px; font-weight:400; color:var(--muted);">(${escapeHtml(turn.speaker_id)} · ${escapeHtml(turn.tone)})</span>
+        </div>
+        <div>${escapeHtml(turn.text)}</div>
         <div class="msg-meta">
-          <span class="pill ${statusClass}">${escapeHtml(statusLabel)}</span>
-          <span class="pill">人设: ${escapeHtml(resp.persona)}</span>
-          <span class="pill">语气: ${escapeHtml(resp.tone)}</span>
-          <span class="pill">动画: ${escapeHtml(resp.asset_id)}</span>
-          <span class="pill">run #${resp.run_id} · ${resp.steps}步</span>
-          ${toolsHtml}
+          ${degradedPill}
+          <span class="pill">🎬 ${escapeHtml(turn.asset_id)}</span>
+          <span class="pill">💡 ${escapeHtml(turn.led_color)}</span>
+          ${voiceInfo}
         </div>
       `;
       box.appendChild(div);
       box.scrollTop = box.scrollHeight;
 
-      // 实时驱动左侧情绪蛋播放白名单动画
-      playEggAnimation(resp.asset_id);
+      // 实时驱动左侧情绪蛋切换当前发言小人的 LED 灯光色与白名单动画
+      document.documentElement.style.setProperty("--egg-glow", turn.led_color || "#7c8cff");
+      document.getElementById("eggAvatar").className = "egg " + (turn.asset_id || "anim_idle");
+      document.getElementById("currentSpeaker").textContent = `${turn.speaker_name} 发言中`;
+      document.getElementById("currentAsset").textContent = turn.asset_id || "anim_idle";
     }
 
-    function playEggAnimation(assetId) {
-      const egg = document.getElementById("eggAvatar");
-      const label = document.getElementById("currentAsset");
-      egg.className = "egg " + (assetId || "anim_idle");
-      label.textContent = assetId || "anim_idle";
+    function setStreamingUi(isStreaming) {
+      const sendBtn = document.getElementById("sendBtn");
+      if (isStreaming) {
+        sendBtn.classList.add("interrupt");
+        sendBtn.textContent = "⚡ 插话打断";
+      } else {
+        sendBtn.classList.remove("interrupt");
+        sendBtn.textContent = "发送";
+      }
     }
 
     function escapeHtml(str) {
-      return String(str)
+      return String(str ?? "")
         .replaceAll("&", "&amp;")
         .replaceAll("<", "&lt;")
         .replaceAll(">", "&gt;");
     }
 
     async function sendPreset(emotion, text) {
-      document.querySelectorAll(".emo-chip").forEach(b => {
-        b.classList.toggle("active", b.dataset.emo === emotion);
-      });
+      document.querySelectorAll(".emo-chip").forEach(b => b.classList.toggle("active", b.dataset.emo === emotion));
       selectedEmotion = emotion;
       document.getElementById("textInput").value = text;
-      await sendChat();
+      await sendDiscussion();
     }
 
-    async function sendChat() {
+    // 发送讨论请求：若上一轮 SSE 仍在播报，直接 Barge-In 打断并无缝抢占新 Epoch！
+    async function sendDiscussion() {
       const input = document.getElementById("textInput");
       const text = input.value.trim();
       if (!text) return;
@@ -656,38 +629,107 @@
         if (!state.deviceToken) return;
       }
 
-      const sendBtn = document.getElementById("sendBtn");
-      sendBtn.disabled = true;
-      input.value = "";
-      appendUserBubble(selectedEmotion, text);
+      let interruptedEpoch = null;
+      if (currentAbortController) {
+        interruptedEpoch = currentEpoch;
+        currentAbortController.abort();
+        currentAbortController = null;
+      }
 
-      const sessionKey = document.getElementById("sessionKey").value.trim() || "sess-web-demo";
-      const eventId = "web-" + Date.now() + "-" + Math.random().toString(16).slice(2, 8);
+      const controller = new AbortController();
+      currentAbortController = controller;
+      setStreamingUi(true);
+
+      input.value = "";
+      appendUserBubble(selectedEmotion, text, interruptedEpoch !== null);
+
+      const sessionKey = document.getElementById("sessionKey").value.trim() || "sess-council-1";
+      const maxSpeakers = Number(document.getElementById("maxSpeakers").value) || 2;
+      const eventId = "disc-" + Date.now() + "-" + Math.random().toString(16).slice(2, 8);
 
       try {
-        const res = await api("POST", "/api/agent/turns", {
-          session_key: sessionKey,
-          event_id: eventId,
-          occurred_at: new Date().toISOString(),
-          text,
-          emotion_label: selectedEmotion,
-          network_state: "wifi"
-        }, state.deviceToken);
+        const resp = await fetch(API_BASE + "/api/agent/discussions/stream", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "Accept": "text/event-stream",
+            "Authorization": "Bearer " + state.deviceToken
+          },
+          body: JSON.stringify({
+            session_key: sessionKey,
+            event_id: eventId,
+            occurred_at: new Date().toISOString(),
+            text,
+            emotion_label: selectedEmotion,
+            preferred_speaker: preferredSpeaker,
+            max_speakers: maxSpeakers,
+            interrupted_epoch: interruptedEpoch,
+            network_state: "wifi"
+          }),
+          signal: controller.signal
+        });
 
-        if (res.status === 200 && res.data) {
-          appendEggBubble(res.data);
-        } else {
-          appendSystemBubble(`⚠️ 请求返回 HTTP ${res.status}: ${JSON.stringify(res.data)}`);
+        if (!resp.ok) {
+          const errText = await resp.text();
+          appendSysMsg(`⚠️ HTTP ${resp.status}: ${errText}`);
+          return;
+        }
+
+        // 流式解析 SSE（按 \n\n 分帧，每收到一个 speaker_turn 立刻蹦气泡！）
+        const reader = resp.body.getReader();
+        const decoder = new TextDecoder("utf-8");
+        let buffer = "";
+
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          const frames = buffer.split("\n\n");
+          buffer = frames.pop() || "";
+          for (const frame of frames) {
+            handleSseFrame(frame);
+          }
         }
       } catch (err) {
-        appendSystemBubble("⚠️ 网络异常：" + (err.message || String(err)));
+        if (err.name !== "AbortError") {
+          appendSysMsg("⚠️ 流式连接异常：" + (err.message || String(err)));
+        }
       } finally {
-        sendBtn.disabled = false;
+        if (currentAbortController === controller) {
+          currentAbortController = null;
+          setStreamingUi(false);
+        }
         input.focus();
       }
     }
 
+    function handleSseFrame(frame) {
+      let eventName = "message";
+      const dataLines = [];
+      for (const line of frame.split("\n")) {
+        if (line.startsWith("event:")) eventName = line.slice(6).trim();
+        else if (line.startsWith("data:")) dataLines.push(line.slice(5).trim());
+      }
+      if (!dataLines.length) return;
+      let payload;
+      try { payload = JSON.parse(dataLines.join("\n")); } catch { return; }
+
+      if (eventName === "session_started") {
+        currentEpoch = payload.epoch;
+        document.getElementById("epochBadge").textContent = `Epoch #${payload.epoch}`;
+      } else if (eventName === "speaker_turn") {
+        appendSpeakerTurn(payload);
+      } else if (eventName === "discussion_done") {
+        const toolsInfo = (payload.tools || []).map(t => `🔧${t.name}(${t.duration_ms}ms)`).join(" ");
+        appendSysMsg(`💬 本轮接力结束（run #${payload.run_id || "-"} · ${payload.status}${toolsInfo ? " · " + toolsInfo : ""}）— 话筒交回给你啦`);
+        document.getElementById("currentSpeaker").textContent = "等你插话中…";
+      } else if (eventName === "discussion_interrupted") {
+        appendSysMsg(`⚡ Epoch #${payload.epoch} 已被你的新插话（Epoch #${payload.superseded_by}）平滑接管`);
+      }
+    }
+
     renderStatus();
+    loadRoster();
   </script>
 </body>
 </html>

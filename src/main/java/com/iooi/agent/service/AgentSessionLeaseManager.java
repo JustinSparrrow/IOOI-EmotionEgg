@@ -47,6 +47,17 @@ public class AgentSessionLeaseManager {
             RETURNING id, lease_version
             """;
 
+    private static final String PREEMPT_EPOCH_SQL = """
+            UPDATE agent_sessions
+            SET lease_version = lease_version + 1,
+                lease_until = ?,
+                updated_at = ?
+            WHERE user_id = ?
+              AND device_id = ?
+              AND session_key = ?
+            RETURNING id, lease_version
+            """;
+
     private static final String FENCING_RELEASE_SQL = """
             UPDATE agent_sessions
             SET lease_until = NULL,
@@ -113,6 +124,72 @@ public class AgentSessionLeaseManager {
             throw ApiException.serviceUnavailable("当前会话正在处理中，请稍后重试", 1);
         }
         return acquired.get(0);
+    }
+
+    /**
+     * Barge-In 语音随时打断专用：无条件推进会话代次 {@code lease_version + 1} 抢占新 Epoch，
+     * 旧代次流在检测到版本号落后后会自动优雅中止且绝不覆盖新状态。
+     */
+    @Transactional
+    public LeaseToken preemptEpoch(Long userId, Long deviceId, String sessionKey, long leaseSeconds) {
+        OffsetDateTime now = OffsetDateTime.now(SHANGHAI);
+        OffsetDateTime leaseUntil = now.plusSeconds(Math.max(10L, leaseSeconds));
+
+        jdbcTemplate.update(ENSURE_SESSION_SQL, userId, deviceId, sessionKey, now, now);
+
+        List<LeaseToken> preempted = jdbcTemplate.query(
+                PREEMPT_EPOCH_SQL,
+                (rs, rowNum) -> new LeaseToken(rs.getLong("id"), rs.getLong("lease_version")),
+                leaseUntil,
+                now,
+                userId,
+                deviceId,
+                sessionKey
+        );
+        if (preempted.isEmpty()) {
+            throw new IllegalStateException("Failed to preempt session epoch for sessionKey=" + sessionKey);
+        }
+        return preempted.get(0);
+    }
+
+    /**
+     * 讨论模式持久化：按 Fencing Token 校验代次后，将本轮用户发言与每位已开口小人的台词（带角色标签）原子落库。
+     */
+    @Transactional
+    public AgentRunEntity commitDiscussionWithFencing(
+            LeaseToken lease,
+            AgentRunEntity runEntity,
+            String userMessageText,
+            List<String> taggedAssistantMessages,
+            List<ToolAuditRecord> toolAudits,
+            boolean releaseLease
+    ) {
+        OffsetDateTime now = OffsetDateTime.now(SHANGHAI);
+        if (releaseLease) {
+            int released = jdbcTemplate.update(FENCING_RELEASE_SQL, now, lease.sessionId(), lease.leaseVersion());
+            if (released == 0) {
+                return null;
+            }
+        }
+
+        AgentRunEntity savedRun = runRepository.saveAndFlush(runEntity);
+        messageRepository.save(AgentMessageEntity.userMessage(lease.sessionId(), savedRun.getId(), userMessageText, now));
+        if (taggedAssistantMessages != null) {
+            for (String tagged : taggedAssistantMessages) {
+                if (tagged != null && !tagged.isBlank()) {
+                    messageRepository.save(AgentMessageEntity.assistantMessage(lease.sessionId(), savedRun.getId(), tagged, now));
+                }
+            }
+        }
+        if (toolAudits != null) {
+            for (ToolAuditRecord audit : toolAudits) {
+                toolCallRepository.save(new AgentToolCallEntity(
+                        savedRun.getId(), audit.name(), audit.status(), audit.durationMs(), now
+                ));
+            }
+        }
+        jdbcTemplate.update(UPDATE_INTERACTION_REPLY_SQL, savedRun.getReply(), savedRun.getInteractionId());
+        return savedRun;
     }
 
     /**

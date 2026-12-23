@@ -69,11 +69,13 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
                         .requestMatchers(HttpMethod.GET,
                                 "/", "/healthz", "/actuator/health", "/actuator/info",
-                                "/agent-playground.html", "/favicon.ico"
+                                "/agent-playground.html", "/favicon.ico", "/api/agent/roster"
                         ).permitAll()
                         .requestMatchers(HttpMethod.POST, "/user/register", "/user/login").permitAll()
                         // 硬件设备 Bearer Token 专属路由（ROLE_DEVICE）
-                        .requestMatchers(HttpMethod.POST, "/api/emotion/upload", "/api/agent/turns").hasRole("DEVICE")
+                        .requestMatchers(HttpMethod.POST,
+                                "/api/emotion/upload", "/api/agent/turns", "/api/agent/discussions/stream"
+                        ).hasRole("DEVICE")
                         // 用户 JWT 专属路由（ROLE_USER）
                         .requestMatchers("/log/**").hasRole("USER")
                         .requestMatchers("/api/devices/**").hasRole("USER")
@@ -109,7 +111,9 @@ public class SecurityConfig {
             ) throws ServletException, IOException {
                 String path = request.getRequestURI();
                 boolean isUploadPath = HttpMethod.POST.matches(request.getMethod())
-                        && ("/api/emotion/upload".equals(path) || "/api/agent/turns".equals(path));
+                        && ("/api/emotion/upload".equals(path)
+                                || "/api/agent/turns".equals(path)
+                                || "/api/agent/discussions/stream".equals(path));
                 if (isUploadPath && request.getContentLengthLong() > maxBytes) {
                     writeError(response, objectMapper, 413, "PAYLOAD_TOO_LARGE", "请求体大小不能超过 128 KB");
                     return;

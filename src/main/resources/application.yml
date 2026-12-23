@@ -2,6 +2,10 @@ spring:
   application:
     name: iooi-emotion-egg
 
+  # 自动读取项目根目录的 .env（若存在），让本地填写的 LLM_API_KEY / LLM_MODEL 等开箱生效
+  config:
+    import: optional:file:.env[.properties]
+
   # 数据库连接与 HikariCP 连接池
   datasource:
     url: jdbc:postgresql://${DB_HOST:127.0.0.1}:${DB_PORT:15432}/${DB_NAME:emotion_egg}?TimeZone=Asia/Shanghai
@@ -49,8 +53,8 @@ spring:
       api-key: ${LLM_API_KEY:not-configured}
       chat:
         options:
-          # 模型与智力档位：deepseek-chat（快速日常陪聊）| deepseek-reasoner（深度思考）
-          model: ${LLM_MODEL:deepseek-chat}
+          # 模型与智力档位：deepseek-flash（V4 快速日常陪聊）| deepseek-v4-pro（V4 深度思考）
+          model: ${LLM_MODEL:deepseek-flash}
           temperature: ${LLM_TEMPERATURE:0.7}
           # 单次输出最大 Token 上限（既控制树莓派语音精简，也防止单次生成失控）
           max-tokens: ${LLM_MAX_TOKENS:300}
@@ -80,3 +84,12 @@ management:
   endpoint:
     health:
       show-details: when_authorized
+
+# 持久化运行日志，便于排障（logs/ 已加入 .gitignore，不会提交到 Git）
+logging:
+  file:
+    name: logs/iooi-app.log
+  logback:
+    rollingpolicy:
+      max-file-size: 10MB
+      max-history: 7

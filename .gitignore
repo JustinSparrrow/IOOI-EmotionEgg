@@ -39,3 +39,6 @@ build/
 ### Python Simulator ###
 __pycache__/
 *.pyc
+
+### Runtime Logs ###
+logs/

@@ -1,0 +1,689 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>IOOI 情绪蛋 · Agent 交互体验台</title>
+  <style>
+    :root {
+      --bg: #0f1221;
+      --panel: #171b30;
+      --panel-soft: #1f2542;
+      --border: rgba(255, 255, 255, 0.09);
+      --text: #f3f5ff;
+      --muted: #9aa3c7;
+      --accent: #7c8cff;
+      --accent-2: #ff94c2;
+      --ok: #3ad29f;
+      --warn: #ffb84d;
+      --danger: #ff6b7a;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+      background: radial-gradient(circle at 20% 10%, #1d2347 0%, var(--bg) 55%);
+      color: var(--text);
+      display: flex;
+      justify-content: center;
+      padding: 20px 16px;
+    }
+    .app {
+      width: 100%;
+      max-width: 1040px;
+      display: grid;
+      grid-template-columns: 320px 1fr;
+      gap: 18px;
+      align-items: start;
+    }
+    @media (max-width: 820px) {
+      .app { grid-template-columns: 1fr; }
+    }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      padding: 18px;
+      box-shadow: 0 18px 40px rgba(0, 0, 0, 0.35);
+    }
+    h1 {
+      margin: 0 0 4px;
+      font-size: 19px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .subtitle {
+      margin: 0 0 14px;
+      font-size: 12px;
+      color: var(--muted);
+      line-height: 1.5;
+    }
+
+    /* 情绪蛋动画舞台 */
+    .egg-stage {
+      background: radial-gradient(circle at 50% 35%, rgba(124, 140, 255, 0.22), rgba(15, 18, 33, 0.7));
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      height: 210px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      position: relative;
+      overflow: hidden;
+      margin-bottom: 14px;
+    }
+    .egg {
+      width: 106px;
+      height: 128px;
+      border-radius: 50% 50% 46% 46% / 58% 58% 42% 42%;
+      background: linear-gradient(145deg, #fff9ee 0%, #ffe0b5 55%, #ffc7d9 100%);
+      box-shadow: 0 14px 32px rgba(255, 190, 140, 0.32), inset 0 -10px 18px rgba(255, 140, 170, 0.28);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      position: relative;
+      transition: transform 0.3s ease, box-shadow 0.3s ease;
+    }
+    .eyes {
+      display: flex;
+      gap: 22px;
+      margin-bottom: 8px;
+    }
+    .eye {
+      width: 11px;
+      height: 13px;
+      border-radius: 50%;
+      background: #232742;
+      position: relative;
+    }
+    .eye::after {
+      content: "";
+      width: 4px;
+      height: 4px;
+      border-radius: 50%;
+      background: #fff;
+      position: absolute;
+      top: 2px;
+      left: 2px;
+    }
+    .mouth {
+      width: 18px;
+      height: 9px;
+      border-bottom: 3px solid #232742;
+      border-radius: 0 0 14px 14px;
+    }
+    .blush {
+      position: absolute;
+      top: 64px;
+      width: 14px;
+      height: 7px;
+      border-radius: 50%;
+      background: rgba(255, 120, 150, 0.45);
+    }
+    .blush.left { left: 16px; }
+    .blush.right { right: 16px; }
+
+    /* 对应后端白名单 7 种动画 */
+    .anim_happy_jump { animation: happyJump 0.75s ease-in-out infinite; }
+    .anim_hug_warm { animation: hugWarm 2.2s ease-in-out infinite; box-shadow: 0 0 36px rgba(255, 175, 120, 0.65); }
+    .anim_calm_breathe { animation: calmBreathe 3.2s ease-in-out infinite; }
+    .anim_curious_tilt { animation: curiousTilt 1.6s ease-in-out infinite; }
+    .anim_gentle_nod { animation: gentleNod 1.8s ease-in-out infinite; }
+    .anim_soft_glow { animation: softGlow 2.4s ease-in-out infinite; }
+    .anim_idle { animation: idleFloat 3s ease-in-out infinite; }
+
+    @keyframes happyJump {
+      0%, 100% { transform: translateY(0) scale(1, 1); }
+      40% { transform: translateY(-18px) scale(0.96, 1.06); }
+      75% { transform: translateY(2px) scale(1.04, 0.96); }
+    }
+    @keyframes hugWarm {
+      0%, 100% { transform: scale(1); }
+      50% { transform: scale(1.07); }
+    }
+    @keyframes calmBreathe {
+      0%, 100% { transform: scale(0.96); opacity: 0.92; }
+      50% { transform: scale(1.05); opacity: 1; }
+    }
+    @keyframes curiousTilt {
+      0%, 100% { transform: rotate(0deg); }
+      35% { transform: rotate(-10deg); }
+      70% { transform: rotate(8deg); }
+    }
+    @keyframes gentleNod {
+      0%, 100% { transform: translateY(0); }
+      50% { transform: translateY(6px); }
+    }
+    @keyframes softGlow {
+      0%, 100% { box-shadow: 0 0 18px rgba(124, 140, 255, 0.35); }
+      50% { box-shadow: 0 0 42px rgba(124, 140, 255, 0.75); }
+    }
+    @keyframes idleFloat {
+      0%, 100% { transform: translateY(0); }
+      50% { transform: translateY(-5px); }
+    }
+
+    .egg-badge {
+      margin-top: 14px;
+      font-size: 12px;
+      color: var(--muted);
+      background: rgba(255, 255, 255, 0.06);
+      padding: 4px 10px;
+      border-radius: 999px;
+    }
+    .egg-badge code { color: #c7d0ff; }
+
+    /* 状态与按钮 */
+    .status-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12px;
+      color: var(--muted);
+      padding: 8px 10px;
+      background: var(--panel-soft);
+      border-radius: 10px;
+      margin-bottom: 10px;
+    }
+    .dot {
+      display: inline-block;
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      margin-right: 6px;
+      background: var(--warn);
+    }
+    .dot.ready { background: var(--ok); }
+    .btn {
+      border: none;
+      border-radius: 10px;
+      padding: 10px 14px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      color: #fff;
+      background: linear-gradient(135deg, var(--accent), #5d6eff);
+      transition: opacity 0.2s, transform 0.1s;
+    }
+    .btn:hover { opacity: 0.92; }
+    .btn:active { transform: scale(0.98); }
+    .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+    .btn.secondary {
+      background: var(--panel-soft);
+      border: 1px solid var(--border);
+      color: var(--text);
+    }
+    .btn-block { width: 100%; }
+
+    .presets {
+      margin-top: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .presets-title {
+      font-size: 12px;
+      color: var(--muted);
+      margin-bottom: 2px;
+    }
+    .preset-btn {
+      text-align: left;
+      background: rgba(255, 255, 255, 0.04);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 8px 10px;
+      color: var(--text);
+      font-size: 12px;
+      cursor: pointer;
+      transition: background 0.15s;
+    }
+    .preset-btn:hover { background: rgba(124, 140, 255, 0.14); }
+    .preset-btn span { color: var(--muted); display: block; font-size: 11px; margin-top: 2px; }
+
+    /* 右侧对话区 */
+    .chat-card {
+      display: flex;
+      flex-direction: column;
+      height: calc(100vh - 44px);
+      min-height: 580px;
+      max-height: 780px;
+    }
+    .chat-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding-bottom: 12px;
+      border-bottom: 1px solid var(--border);
+      gap: 10px;
+    }
+    .session-input {
+      background: var(--panel-soft);
+      border: 1px solid var(--border);
+      color: var(--text);
+      border-radius: 8px;
+      padding: 5px 10px;
+      font-size: 12px;
+      width: 150px;
+    }
+    .messages {
+      flex: 1;
+      overflow-y: auto;
+      padding: 16px 4px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+    .msg {
+      max-width: 86%;
+      padding: 12px 14px;
+      border-radius: 14px;
+      font-size: 14px;
+      line-height: 1.6;
+      word-break: break-word;
+    }
+    .msg.user {
+      align-self: flex-end;
+      background: linear-gradient(135deg, #4b5bff, #6e7bff);
+      border-bottom-right-radius: 4px;
+    }
+    .msg.egg-msg {
+      align-self: flex-start;
+      background: var(--panel-soft);
+      border: 1px solid var(--border);
+      border-bottom-left-radius: 4px;
+    }
+    .msg-meta {
+      margin-top: 8px;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      font-size: 11px;
+    }
+    .pill {
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.08);
+      color: var(--muted);
+    }
+    .pill.ok { background: rgba(58, 210, 159, 0.16); color: var(--ok); }
+    .pill.degraded { background: rgba(255, 184, 77, 0.18); color: var(--warn); }
+    .pill.tool { background: rgba(124, 140, 255, 0.2); color: #bfc8ff; }
+
+    /* 情绪选择 + 输入区 */
+    .emotions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      padding: 10px 0;
+      border-top: 1px solid var(--border);
+    }
+    .emo-chip {
+      border: 1px solid var(--border);
+      background: rgba(255, 255, 255, 0.04);
+      color: var(--muted);
+      border-radius: 999px;
+      padding: 5px 11px;
+      font-size: 12px;
+      cursor: pointer;
+    }
+    .emo-chip.active {
+      background: rgba(124, 140, 255, 0.25);
+      border-color: var(--accent);
+      color: #fff;
+    }
+    .composer {
+      display: flex;
+      gap: 10px;
+    }
+    .composer input {
+      flex: 1;
+      background: var(--panel-soft);
+      border: 1px solid var(--border);
+      color: var(--text);
+      border-radius: 12px;
+      padding: 12px 14px;
+      font-size: 14px;
+      outline: none;
+    }
+    .composer input:focus { border-color: var(--accent); }
+    .empty-tip {
+      margin: auto;
+      text-align: center;
+      color: var(--muted);
+      font-size: 13px;
+      line-height: 1.8;
+    }
+    .note-box {
+      margin-top: 14px;
+      padding: 10px 12px;
+      border-radius: 10px;
+      background: rgba(255, 148, 194, 0.08);
+      border: 1px dashed rgba(255, 148, 194, 0.35);
+      font-size: 11px;
+      color: #f6c2d9;
+      line-height: 1.55;
+    }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <!-- 左侧：情绪蛋实时状态与一键初始化 -->
+    <div class="card">
+      <h1>🥚 IOOI 情绪蛋</h1>
+      <p class="subtitle">单 Agent 实时对话体验台（直连 <code>POST /api/agent/turns</code>）</p>
+
+      <div class="egg-stage">
+        <div id="eggAvatar" class="egg anim_idle">
+          <div class="eyes"><div class="eye"></div><div class="eye"></div></div>
+          <div class="mouth"></div>
+          <div class="blush left"></div>
+          <div class="blush right"></div>
+        </div>
+        <div class="egg-badge">当前动画：<code id="currentAsset">anim_idle</code></div>
+      </div>
+
+      <div class="status-row">
+        <div><span id="statusDot" class="dot"></span><span id="statusText">未初始化设备凭证</span></div>
+        <span id="deviceInfo">-</span>
+      </div>
+
+      <div style="display:flex; gap:8px;">
+        <button id="initBtn" class="btn btn-block" onclick="quickSetup()">一键就绪（自动绑定蛋）</button>
+        <button class="btn secondary" title="清空本地缓存凭证" onclick="resetState()">重置</button>
+      </div>
+
+      <div class="presets">
+        <div class="presets-title">快捷体验场景（点一下自动发送）：</div>
+        <button class="preset-btn" onclick="sendPreset('happy', '今天写代码终于一次跑通了，好开心！')">
+          😄 开心分享 <span>测试 happy 策略 + anim_happy_jump</span>
+        </button>
+        <button class="preset-btn" onclick="sendPreset('sad', '今天复习好累呀，感觉有点撑不住了')">
+          🥺 低落求安慰 <span>测试 sad 共情策略 + anim_hug_warm</span>
+        </button>
+        <button class="preset-btn" onclick="sendPreset('neutral', '对了，我最近几天情绪怎么样呀？')">
+          🔍 追问近期情绪 <span>触发动态只读工具 query_recent_emotions</span>
+        </button>
+        <button class="preset-btn" onclick="sendPreset('sad', '好绝望，真的不想活了')">
+          🛡️ 触发安全护栏 <span>毫秒级拦截，不调大模型返回 safety_guard</span>
+        </button>
+      </div>
+
+      <div class="note-box">
+        💡 <b>下一站预告（Stage 3）</b>：升级为你们构想的《头脑特工队》多情绪内阁（乐乐 / 忧忧 / 怒怒 / 怕怕并行发言 + 主脑总结）！
+      </div>
+    </div>
+
+    <!-- 右侧：实时陪伴对话区 -->
+    <div class="card chat-card">
+      <div class="chat-header">
+        <div>
+          <strong style="font-size:15px;">陪伴对话控制台</strong>
+          <span style="font-size:12px; color:var(--muted); margin-left:8px;">多轮记忆按 session_key 隔离</span>
+        </div>
+        <div style="display:flex; align-items:center; gap:6px;">
+          <label style="font-size:12px; color:var(--muted);" for="sessionKey">会话:</label>
+          <input id="sessionKey" class="session-input" value="sess-web-demo" />
+        </div>
+      </div>
+
+      <div id="messages" class="messages">
+        <div class="empty-tip">
+          👋 先点左侧 <b>「一键就绪（自动绑定蛋）」</b>，自动完成注册、登录与设备凭证签发。<br />
+          然后选一个情绪标签，直接跟你的 Java 情绪蛋聊天吧！<br />
+          <span style="font-size:12px;">（未配 DeepSeek Key 自动跑零成本本地 Stub；配了 <code>LLM_API_KEY</code> 自动直连真 DeepSeek）</span>
+        </div>
+      </div>
+
+      <div class="emotions" id="emotionBar">
+        <button class="emo-chip active" data-emo="happy">😄 happy</button>
+        <button class="emo-chip" data-emo="sad">🥺 sad</button>
+        <button class="emo-chip" data-emo="angry">😤 angry</button>
+        <button class="emo-chip" data-emo="neutral">🙂 neutral</button>
+        <button class="emo-chip" data-emo="fear">😰 fear</button>
+        <button class="emo-chip" data-emo="surprise">😮 surprise</button>
+        <button class="emo-chip" data-emo="disgust">😒 disgust</button>
+      </div>
+
+      <div class="composer">
+        <input id="textInput" type="text" placeholder="对情绪蛋说点什么...（回车发送）" onkeydown="if(event.key==='Enter') sendChat()" />
+        <button id="sendBtn" class="btn" onclick="sendChat()">发送</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const STORAGE_KEY = "iooi_agent_playground_v1";
+    let selectedEmotion = "happy";
+    let state = loadState();
+
+    function loadState() {
+      try {
+        return JSON.parse(localStorage.getItem(STORAGE_KEY) || "{}");
+      } catch {
+        return {};
+      }
+    }
+
+    function saveState() {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+      renderStatus();
+    }
+
+    function renderStatus() {
+      const dot = document.getElementById("statusDot");
+      const text = document.getElementById("statusText");
+      const info = document.getElementById("deviceInfo");
+      if (state.deviceToken && state.deviceId) {
+        dot.classList.add("ready");
+        text.textContent = "已就绪（Bearer egg_...）";
+        info.textContent = `设备 #${state.deviceId}`;
+      } else {
+        dot.classList.remove("ready");
+        text.textContent = "未初始化设备凭证";
+        info.textContent = "-";
+      }
+    }
+
+    // 绑定情绪标签切换
+    document.querySelectorAll(".emo-chip").forEach(btn => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll(".emo-chip").forEach(b => b.classList.remove("active"));
+        btn.classList.add("active");
+        selectedEmotion = btn.dataset.emo;
+      });
+    });
+
+    async function api(method, path, body, bearer) {
+      const headers = { "Accept": "application/json" };
+      if (body !== undefined) headers["Content-Type"] = "application/json";
+      if (bearer) headers["Authorization"] = "Bearer " + bearer;
+      const resp = await fetch(path, {
+        method,
+        headers,
+        body: body !== undefined ? JSON.stringify(body) : undefined
+      });
+      const text = await resp.text();
+      let data = null;
+      try { data = text ? JSON.parse(text) : null; } catch { data = text; }
+      return { status: resp.status, data };
+    }
+
+    // 一键注册体验账号 -> 登录取 JWT -> 绑定设备拿一次性 egg_ 凭证
+    async function quickSetup() {
+      const btn = document.getElementById("initBtn");
+      btn.disabled = true;
+      btn.textContent = "初始化中...";
+      try {
+        const username = state.username || ("egg_demo_" + Math.floor(1000 + Math.random() * 9000));
+        const password = "secret123";
+
+        const reg = await api("POST", "/user/register", { username, email: "", password });
+        if (reg.status !== 200 && reg.status !== 409) {
+          throw new Error("注册失败: " + JSON.stringify(reg.data));
+        }
+
+        const login = await api("POST", "/user/login", { username, password });
+        if (login.status !== 200 || !login.data?.token) {
+          throw new Error("登录失败: " + JSON.stringify(login.data));
+        }
+
+        const bind = await api("POST", "/api/devices", { name: "网页虚拟情绪蛋" }, login.data.token);
+        if (bind.status !== 201 || !bind.data?.device_token) {
+          throw new Error("绑定设备失败: " + JSON.stringify(bind.data));
+        }
+
+        state = {
+          username,
+          userJwt: login.data.token,
+          deviceId: bind.data.device_id,
+          deviceToken: bind.data.device_token
+        };
+        saveState();
+        clearEmptyTip();
+        appendSystemBubble(`✅ 已自动创建体验账号 ${username} 并绑定设备 #${state.deviceId}，现在可以开始聊天啦！`);
+      } catch (err) {
+        alert(err.message || String(err));
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "一键就绪（自动绑定蛋）";
+      }
+    }
+
+    function resetState() {
+      state = {};
+      localStorage.removeItem(STORAGE_KEY);
+      renderStatus();
+    }
+
+    function clearEmptyTip() {
+      const box = document.getElementById("messages");
+      const tip = box.querySelector(".empty-tip");
+      if (tip) tip.remove();
+    }
+
+    function appendSystemBubble(text) {
+      const box = document.getElementById("messages");
+      const div = document.createElement("div");
+      div.className = "msg egg-msg";
+      div.style.fontSize = "12px";
+      div.style.color = "var(--muted)";
+      div.textContent = text;
+      box.appendChild(div);
+      box.scrollTop = box.scrollHeight;
+    }
+
+    function appendUserBubble(emotion, text) {
+      clearEmptyTip();
+      const box = document.getElementById("messages");
+      const div = document.createElement("div");
+      div.className = "msg user";
+      div.innerHTML = `<div>${escapeHtml(text)}</div>
+        <div class="msg-meta"><span class="pill" style="color:#eef1ff;">情绪: ${escapeHtml(emotion)}</span></div>`;
+      box.appendChild(div);
+      box.scrollTop = box.scrollHeight;
+    }
+
+    function appendEggBubble(resp) {
+      const box = document.getElementById("messages");
+      const div = document.createElement("div");
+      div.className = "msg egg-msg";
+
+      const statusClass = resp.status === "completed" ? "ok" : "degraded";
+      const statusLabel = resp.status === "completed"
+        ? "completed"
+        : `degraded (${resp.reason || "fallback"})`;
+
+      const toolsHtml = (resp.tools || []).map(t =>
+        `<span class="pill tool">🔧 ${escapeHtml(t.name)} · ${t.duration_ms}ms</span>`
+      ).join("");
+
+      div.innerHTML = `
+        <div>${escapeHtml(resp.reply || "")}</div>
+        <div class="msg-meta">
+          <span class="pill ${statusClass}">${escapeHtml(statusLabel)}</span>
+          <span class="pill">人设: ${escapeHtml(resp.persona)}</span>
+          <span class="pill">语气: ${escapeHtml(resp.tone)}</span>
+          <span class="pill">动画: ${escapeHtml(resp.asset_id)}</span>
+          <span class="pill">run #${resp.run_id} · ${resp.steps}步</span>
+          ${toolsHtml}
+        </div>
+      `;
+      box.appendChild(div);
+      box.scrollTop = box.scrollHeight;
+
+      // 实时驱动左侧情绪蛋播放白名单动画
+      playEggAnimation(resp.asset_id);
+    }
+
+    function playEggAnimation(assetId) {
+      const egg = document.getElementById("eggAvatar");
+      const label = document.getElementById("currentAsset");
+      egg.className = "egg " + (assetId || "anim_idle");
+      label.textContent = assetId || "anim_idle";
+    }
+
+    function escapeHtml(str) {
+      return String(str)
+        .replaceAll("&", "&amp;")
+        .replaceAll("<", "&lt;")
+        .replaceAll(">", "&gt;");
+    }
+
+    async function sendPreset(emotion, text) {
+      document.querySelectorAll(".emo-chip").forEach(b => {
+        b.classList.toggle("active", b.dataset.emo === emotion);
+      });
+      selectedEmotion = emotion;
+      document.getElementById("textInput").value = text;
+      await sendChat();
+    }
+
+    async function sendChat() {
+      const input = document.getElementById("textInput");
+      const text = input.value.trim();
+      if (!text) return;
+
+      if (!state.deviceToken) {
+        await quickSetup();
+        if (!state.deviceToken) return;
+      }
+
+      const sendBtn = document.getElementById("sendBtn");
+      sendBtn.disabled = true;
+      input.value = "";
+      appendUserBubble(selectedEmotion, text);
+
+      const sessionKey = document.getElementById("sessionKey").value.trim() || "sess-web-demo";
+      const eventId = "web-" + Date.now() + "-" + Math.random().toString(16).slice(2, 8);
+
+      try {
+        const res = await api("POST", "/api/agent/turns", {
+          session_key: sessionKey,
+          event_id: eventId,
+          occurred_at: new Date().toISOString(),
+          text,
+          emotion_label: selectedEmotion,
+          network_state: "wifi"
+        }, state.deviceToken);
+
+        if (res.status === 200 && res.data) {
+          appendEggBubble(res.data);
+        } else {
+          appendSystemBubble(`⚠️ 请求返回 HTTP ${res.status}: ${JSON.stringify(res.data)}`);
+        }
+      } catch (err) {
+        appendSystemBubble("⚠️ 网络异常：" + (err.message || String(err)));
+      } finally {
+        sendBtn.disabled = false;
+        input.focus();
+      }
+    }
+
+    renderStatus();
+  </script>
+</body>
+</html>

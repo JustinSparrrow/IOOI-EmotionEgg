@@ -59,7 +59,10 @@ public class SecurityConfig {
                 .httpBasic(AbstractHttpConfigurer::disable)
                 .sessionManagement(sm -> sm.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(auth -> auth
-                        .requestMatchers(HttpMethod.GET, "/", "/healthz", "/actuator/health", "/actuator/info").permitAll()
+                        .requestMatchers(HttpMethod.GET,
+                                "/", "/healthz", "/actuator/health", "/actuator/info",
+                                "/agent-playground.html", "/favicon.ico"
+                        ).permitAll()
                         .requestMatchers(HttpMethod.POST, "/user/register", "/user/login").permitAll()
                         // 硬件设备 Bearer Token 专属路由（ROLE_DEVICE）
                         .requestMatchers(HttpMethod.POST, "/api/emotion/upload", "/api/agent/turns").hasRole("DEVICE")

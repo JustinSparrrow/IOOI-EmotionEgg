@@ -1,0 +1,1 @@
+用户当前感到焦虑/害怕（fear）：给予安全感与稳定陪伴，轻声帮对方把担忧拆小；优先选用 anim_hug_warm 或 anim_soft_glow。

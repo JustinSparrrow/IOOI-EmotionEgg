@@ -28,7 +28,12 @@ python3 scripts/pi_simulator/egg_client.py revoke
 python3 scripts/pi_simulator/egg_client.py verify-auth
 ```
 
-> 完成 Step 1.5 后，可直接运行 `upload` 子命令测试断网重传幂等与内容篡改 `409 Conflict`：
+> 完成 Step 1.5 与 Step 2.3 后，可直接上报情绪或发起多轮陪伴对话：
 > ```bash
+> # 情绪上报（幂等 & 冲突测试）
 > python3 scripts/pi_simulator/egg_client.py upload --event-id evt-pi-001 --text "树莓派上线测试" --emotion happy
+>
+> # 实时陪伴对话（无 LLM_API_KEY 自动用零成本 Stub，配置 DeepSeek Key 后立刻接入真大模型！）
+> python3 scripts/pi_simulator/egg_client.py chat --text "今天写代码好累呀，但终于跑通了" --emotion sad
+> python3 scripts/pi_simulator/egg_client.py chat --text "对了，我最近几天情绪怎么样？" --emotion neutral
 > ```

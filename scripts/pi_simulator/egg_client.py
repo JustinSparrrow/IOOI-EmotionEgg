@@ -247,6 +247,46 @@ def cmd_upload(args: argparse.Namespace, state: Dict[str, Any]) -> int:
     return 0 if status == 200 else 1
 
 
+def cmd_chat(args: argparse.Namespace, state: Dict[str, Any]) -> int:
+    """
+    模拟树莓派发起实时陪伴对话（POST /api/agent/turns），直观查看情绪蛋回复、动画指令与降级/工具审计状态。
+    """
+    device_token = state.get("device_token")
+    if not device_token:
+        print("[ERROR] 缺少 device_token，请先执行 bind。", file=sys.stderr)
+        return 1
+
+    event_id = args.event_id or f"turn-{datetime.now(SHANGHAI_TZ).strftime('%Y%m%d%H%M%S')}-{uuid.uuid4().hex[:6]}"
+    occurred_at = args.occurred_at or datetime.now(SHANGHAI_TZ).isoformat(timespec="seconds")
+    payload = {
+        "session_key": args.session,
+        "event_id": event_id,
+        "occurred_at": occurred_at,
+        "text": args.text,
+        "emotion_label": args.emotion,
+        "suggestion": "",
+        "audio_path": "",
+        "video_path": "",
+        "network_state": args.network_state,
+    }
+    status, _, body = http_json(
+        args.base_url,
+        "POST",
+        "/api/agent/turns",
+        payload=payload,
+        bearer_token=device_token,
+        timeout=30.0,
+    )
+    print_result(f"情绪蛋陪伴对话 POST /api/agent/turns (session={args.session}, event_id={event_id})", status, body)
+    if status == 200 and isinstance(body, dict):
+        print(f"🥚 情绪蛋回复 [{body.get('persona')} / {body.get('tone')} / {body.get('asset_id')}]:")
+        print(f"   {body.get('reply')}")
+        if body.get("status") == "degraded":
+            print(f"   (已触发降级模式: reason={body.get('reason')})")
+        return 0
+    return 1
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="IOOI 情绪蛋树莓派（Linux）Python 模拟器")
     parser.add_argument(
@@ -299,6 +339,15 @@ def build_parser() -> argparse.ArgumentParser:
     p_upload.add_argument("--occurred-at", default=None, help="ISO-8601 时间，默认当前东八区时间")
     p_upload.add_argument("--network-state", default="wifi", help="wifi / 4g / offline_sync")
     p_upload.set_defaults(func=cmd_upload)
+
+    p_chat = sub.add_parser("chat", help="（Step 2.3）模拟树莓派与情绪蛋进行实时陪伴对话")
+    p_chat.add_argument("--text", required=True, help="想对情绪蛋说的话")
+    p_chat.add_argument("--emotion", default="neutral", help="当前识别到的情绪标签，如 happy/sad/angry/neutral")
+    p_chat.add_argument("--session", default="sess-pi-default", help="多轮会话标识（同一 session 共享短期记忆）")
+    p_chat.add_argument("--event-id", default=None, help="手动指定 event_id 以测试断网重传幂等")
+    p_chat.add_argument("--occurred-at", default=None, help="ISO-8601 时间，默认当前东八区时间")
+    p_chat.add_argument("--network-state", default="wifi", help="wifi / 4g / offline_sync")
+    p_chat.set_defaults(func=cmd_chat)
 
     return parser
 

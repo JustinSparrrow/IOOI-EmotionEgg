@@ -42,14 +42,34 @@ spring:
   jackson:
     time-zone: Asia/Shanghai
 
+  # Spring AI 2.x OpenAI 兼容协议配置（默认连 DeepSeek，只改环境变量即可切换模型/智力档位/厂商）
+  ai:
+    openai:
+      base-url: ${LLM_BASE_URL:https://api.deepseek.com}
+      api-key: ${LLM_API_KEY:not-configured}
+      chat:
+        options:
+          # 模型与智力档位：deepseek-chat（快速日常陪聊）| deepseek-reasoner（深度思考）
+          model: ${LLM_MODEL:deepseek-chat}
+          temperature: ${LLM_TEMPERATURE:0.7}
+          # 单次输出最大 Token 上限（既控制树莓派语音精简，也防止单次生成失控）
+          max-tokens: ${LLM_MAX_TOKENS:300}
+
 server:
   port: ${SERVER_PORT:18080}
 
-# 业务安全配置（HS256 要求密钥不少于 32 字节；生产环境务必通过 JWT_SECRET 注入强随机值）
+# 业务安全与智能体网关配置
 app:
   jwt:
     secret: ${JWT_SECRET:iooi-emotion-egg-local-dev-secret-change-in-prod-32bytes!}
     expire-hours: ${JWT_EXPIRE_HOURS:72}
+  llm:
+    # auto: 配置了真实 LLM_API_KEY 自动走 Spring AI DeepSeek，未配置自动降级为本地零成本 Stub
+    # 可选值: auto | deepseek | openai-compatible | stub
+    provider: ${LLM_PROVIDER:auto}
+    timeout-seconds: ${LLM_TIMEOUT_SECONDS:15}
+    # 应用层安全兜底：每用户每日最大对话轮次（0 表示不限；防止树莓派异常死循环刷爆余额）
+    daily-turn-limit: ${LLM_DAILY_TURN_LIMIT:100}
 
 # Spring Boot Actuator：仅暴露基础健康与元信息端点
 management:

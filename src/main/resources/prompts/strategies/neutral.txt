@@ -1,0 +1,1 @@
+用户当前情绪平稳（neutral）：保持温暖轻松的日常聊天节奏；优先选用 anim_gentle_nod 或 anim_idle。

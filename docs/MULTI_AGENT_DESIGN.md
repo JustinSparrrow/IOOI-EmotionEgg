@@ -62,6 +62,16 @@ flowchart LR
     A2 -.->|"对话原子提交后异步触发"| MEM_AGENT
 ```
 
+### 3.1 全项目 Agent / LLM 调用点代码地图
+
+| 层级 | 调用位置 | 触发入口 | Prompt 来源 | 采样温度 | 工具权限 | 执行模式 |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| **前台 · 多小人圆桌群**（5+ 角色热更新） | [DiscussionService.java](../src/main/java/com/iooi/agent/council/DiscussionService.java) (`generateOneSpeakerTurn`) | `POST /api/agent/discussions/stream`<br/>`POST /api/agent/voice/stream` | `data/agents/base-rules.txt` + `personas/*.txt` | 按角色 `0.45~0.85`（复读纠偏 `+0.15`） | 仅第 1 棒按需挂只读工具 | SSE 逐棒流式 |
+| **前台 · 单 Agent 极简陪伴** | [AgentTurnService.java](../src/main/java/com/iooi/agent/service/AgentTurnService.java) (`runInferencePipeline`) | `POST /api/agent/turns` | `prompts/companion-base.txt` + `strategies/*.txt` | 默认 `0.7` | 按需挂只读工具 | 同步 JSON |
+| **后台 · 长期记忆提炼 Agent** | [MemoryExtractionService.java](../src/main/java/com/iooi/agent/service/MemoryExtractionService.java) (`extractCandidates`) | 正常对话原子落库后自动触发 | `prompts/memory-extractor.txt` | `0.2`（稳定结构化输出） | **专司记忆写库** + 隐私正则拦截 + 语义去重 | 独立守护线程异步 |
+
+> 注：本地 `SenseVoice-Small`（ASR/声学情绪）、`CosyVoice2-0.5B`（音色克隆）与 `bge-small-zh-v1.5`（512 维文本向量）分别经由 `SpeechGateway` 与 `EmbeddingGateway` 调用，属于系统的**感知 / 表达 / 检索能力层**，并非决策型 Agent。
+
 ---
 
 ## 四、四大核心协调机制详解

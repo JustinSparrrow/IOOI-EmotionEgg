@@ -1,0 +1,8 @@
+fastapi>=0.115.0
+uvicorn[standard]>=0.32.0
+python-multipart>=0.0.12
+edge-tts>=6.1.12
+# 可选：需要本地音频转文字 + 7类声学情绪识别时取消注释安装
+# funasr>=1.2.0
+# modelscope>=1.20.0
+# torchaudio>=2.4.0

@@ -1,0 +1,637 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>IOOI 情绪蛋 · Agent 角色与音色克隆管理后台</title>
+  <style>
+    :root {
+      --bg: #0f1221;
+      --panel: #171b30;
+      --panel-soft: #1f2542;
+      --border: rgba(255, 255, 255, 0.09);
+      --text: #f3f5ff;
+      --muted: #9aa3c7;
+      --accent: #7c8cff;
+      --ok: #3ad29f;
+      --warn: #ffb84d;
+      --danger: #ff5e73;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+      background: radial-gradient(circle at 20% 10%, #1d2347 0%, var(--bg) 55%);
+      color: var(--text);
+      padding: 20px 16px;
+      display: flex;
+      justify-content: center;
+    }
+    .layout {
+      width: 100%;
+      max-width: 1180px;
+      display: grid;
+      grid-template-columns: 310px 1fr;
+      gap: 18px;
+      align-items: start;
+    }
+    @media (max-width: 860px) { .layout { grid-template-columns: 1fr; } }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      padding: 18px;
+      box-shadow: 0 18px 40px rgba(0, 0, 0, 0.35);
+    }
+    h1 { margin: 0 0 6px; font-size: 18px; }
+    h2 { margin: 0 0 12px; font-size: 15px; display: flex; align-items: center; justify-content: space-between; }
+    .muted { font-size: 12px; color: var(--muted); line-height: 1.5; }
+    .btn {
+      border: none;
+      border-radius: 10px;
+      padding: 9px 14px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      color: #fff;
+      background: linear-gradient(135deg, var(--accent), #5d6eff);
+      text-decoration: none;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+    }
+    .btn:hover { opacity: 0.92; }
+    .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+    .btn.secondary { background: var(--panel-soft); border: 1px solid var(--border); color: var(--text); }
+    .btn.danger { background: rgba(255, 94, 115, 0.2); border: 1px solid rgba(255, 94, 115, 0.45); color: #ff9aa8; }
+    .btn.ok { background: linear-gradient(135deg, #27b887, #3ad29f); color: #092018; }
+    .btn.rec { background: linear-gradient(135deg, #ff5e73, #ff8243); }
+    .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+
+    .role-list { display: flex; flex-direction: column; gap: 8px; margin: 14px 0; }
+    .role-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 10px 12px;
+      border-radius: 12px;
+      border: 1px solid var(--border);
+      background: rgba(255, 255, 255, 0.03);
+      cursor: pointer;
+      transition: background 0.15s, border-color 0.15s;
+    }
+    .role-item:hover { background: rgba(255, 255, 255, 0.07); }
+    .role-item.active { border-color: var(--item-color, var(--accent)); background: color-mix(in srgb, var(--item-color, var(--accent)) 16%, transparent); }
+    .dot { width: 11px; height: 11px; border-radius: 50%; flex-shrink: 0; }
+    .badge { font-size: 10px; padding: 2px 7px; border-radius: 999px; background: rgba(58, 210, 159, 0.18); color: var(--ok); }
+
+    .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+    .grid-3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 12px; }
+    @media (max-width: 640px) { .grid-2, .grid-3 { grid-template-columns: 1fr; } }
+
+    .field { display: flex; flex-direction: column; gap: 5px; margin-bottom: 12px; }
+    .field label { font-size: 12px; color: var(--muted); }
+    .field input, .field select, .field textarea {
+      background: var(--panel-soft);
+      border: 1px solid var(--border);
+      color: var(--text);
+      border-radius: 10px;
+      padding: 9px 11px;
+      font-size: 13px;
+      font-family: inherit;
+      outline: none;
+    }
+    .field textarea { resize: vertical; min-height: 130px; line-height: 1.6; }
+    .field input:focus, .field select:focus, .field textarea:focus { border-color: var(--accent); }
+
+    .section-box {
+      border: 1px solid var(--border);
+      background: rgba(255, 255, 255, 0.025);
+      border-radius: 14px;
+      padding: 14px;
+      margin-bottom: 14px;
+    }
+    .toast {
+      position: fixed;
+      right: 20px;
+      bottom: 20px;
+      background: #232a4d;
+      border: 1px solid var(--accent);
+      color: #fff;
+      padding: 10px 16px;
+      border-radius: 12px;
+      font-size: 13px;
+      box-shadow: 0 10px 30px rgba(0,0,0,0.4);
+      display: none;
+      z-index: 99;
+    }
+  </style>
+</head>
+<body>
+  <div class="layout">
+    <!-- 左侧：角色列表与快捷操作 -->
+    <div class="card">
+      <h1>🛠️ Agent 管理后台</h1>
+      <p class="muted">可视化增删小人、改 Prompt、调温度与上传 5 秒音色克隆干声（热生效，无需重启 Java 服务！）</p>
+
+      <div class="row" style="margin-top:10px;">
+        <a class="btn secondary" style="flex:1;" href="agent-playground.html">🥚 回到剧场试聊</a>
+        <button class="btn ok" style="flex:1;" onclick="startCreateRole()">➕ 新增 Agent</button>
+      </div>
+
+      <div id="authNotice" class="muted" style="margin-top:10px; padding:8px 10px; background:var(--panel-soft); border-radius:10px;">
+        正在检测登录状态...
+      </div>
+
+      <div id="roleList" class="role-list"></div>
+
+      <div class="section-box" style="margin-top:10px;">
+        <div style="font-size:12px; font-weight:700; margin-bottom:8px;">⚙️ 全局讨论设置</div>
+        <div class="field">
+          <label for="globalMaxSpeakers">每轮默认接力人数（硬锁 1~3）</label>
+          <select id="globalMaxSpeakers">
+            <option value="1">1 位</option>
+            <option value="2">2 位（推荐）</option>
+            <option value="3">3 位</option>
+          </select>
+        </div>
+        <div class="row">
+          <button class="btn secondary" style="flex:1;" onclick="saveGlobalSettings()">保存全局设置</button>
+          <button class="btn danger" onclick="resetDefaults()">♻️ 恢复默认</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 右侧：角色编辑器 + 5 秒音色克隆工作台 -->
+    <div class="card">
+      <h2>
+        <span id="editorTitle">请选择左侧角色或点击「新增 Agent」</span>
+        <div class="row">
+          <button id="deleteBtn" class="btn danger" style="display:none;" onclick="deleteCurrentRole()">🗑️ 删除此 Agent</button>
+          <button id="saveBtn" class="btn" onclick="saveCurrentRole()">💾 保存并热生效</button>
+        </div>
+      </h2>
+
+      <div class="section-box">
+        <div class="grid-3">
+          <div class="field">
+            <label for="fId">角色 ID（英文小写，如 joy / newton）</label>
+            <input id="fId" placeholder="joy" />
+          </div>
+          <div class="field">
+            <label for="fName">显示名称（如 乐乐 / 牛顿）</label>
+            <input id="fName" placeholder="乐乐" />
+          </div>
+          <div class="field">
+            <label for="fTone">语气标识（如 energetic / gentle）</label>
+            <input id="fTone" placeholder="energetic" />
+          </div>
+        </div>
+
+        <div class="grid-3">
+          <div class="field">
+            <label for="fTemp">采样温度 Temperature：<strong id="tempVal">0.75</strong></label>
+            <input id="fTemp" type="range" min="0" max="1.5" step="0.05" value="0.75"
+                   oninput="document.getElementById('tempVal').textContent=this.value" />
+          </div>
+          <div class="field">
+            <label for="fColor">树莓派 LED 灯光色</label>
+            <input id="fColor" type="color" value="#FFD166" style="height:38px; padding:3px;" />
+          </div>
+          <div class="field">
+            <label for="fAsset">默认硬件白名单动画</label>
+            <select id="fAsset"></select>
+          </div>
+        </div>
+
+        <div class="grid-3">
+          <div class="field">
+            <label for="fAliases">语音点名别名（逗号分隔）</label>
+            <input id="fAliases" placeholder="乐乐, 开心果, joy" />
+          </div>
+          <div class="field">
+            <label for="fEmotions">主责情绪（逗号分隔，7选N）</label>
+            <input id="fEmotions" placeholder="happy, surprise, neutral" />
+          </div>
+          <div class="field">
+            <label for="fFollowups">接力搭档 ID 顺序（逗号分隔）</label>
+            <input id="fFollowups" placeholder="sadness, fear, disgust" />
+          </div>
+        </div>
+
+        <div class="field" style="margin-bottom:0;">
+          <label for="fPrompt">角色人设 Prompt（实时写入 <code>data/agents/personas/{id}.txt</code>）</label>
+          <textarea id="fPrompt" placeholder="角色：...&#10;性格关键词：...&#10;立场聚焦：...&#10;表达禁区：...&#10;台词示范：..."></textarea>
+        </div>
+      </div>
+
+      <!-- 音色配置与 5 秒参考干声克隆工作台 -->
+      <div class="section-box">
+        <h2 style="font-size:14px; margin-bottom:10px;">
+          <span>🎙️ 音色配置 & 5 秒零样本克隆样本</span>
+          <span id="cloneStatus" class="muted">尚未上传参考干声</span>
+        </h2>
+
+        <div class="grid-3">
+          <div class="field">
+            <label for="fVoiceId">默认 TTS 音色（Edge-TTS / 预设）</label>
+            <input id="fVoiceId" list="voicePresets" placeholder="zh-CN-XiaoxiaoNeural" />
+            <datalist id="voicePresets">
+              <option value="zh-CN-XiaoxiaoNeural">晓晓（元气女声 · 乐乐）</option>
+              <option value="zh-CN-XiaohanNeural">晓涵（温柔女声 · 忧忧）</option>
+              <option value="zh-CN-YunxiNeural">云希（热血男声 · 怒怒）</option>
+              <option value="zh-CN-YunjianNeural">云健（稳重/紧张男声 · 怕怕）</option>
+              <option value="zh-CN-XiaoyiNeural">晓伊（灵动傲娇女声 · 厌厌）</option>
+              <option value="zh-CN-YunyangNeural">云扬（播音男声）</option>
+            </datalist>
+          </div>
+          <div class="field">
+            <label for="fSpeed">语速（0.5 ~ 2.0）</label>
+            <input id="fSpeed" type="number" step="0.05" min="0.5" max="2.0" value="1.0" />
+          </div>
+          <div class="field">
+            <label for="fPitch">音调微调（如 +2st / -1st）</label>
+            <input id="fPitch" placeholder="+0st" />
+          </div>
+        </div>
+
+        <div class="row" style="margin-bottom:10px;">
+          <input id="sampleFileInput" type="file" accept="audio/*" style="display:none;" onchange="uploadSelectedSample(this)" />
+          <button id="uploadSampleBtn" class="btn secondary" onclick="document.getElementById('sampleFileInput').click()">📁 上传 5~15 秒干声样本</button>
+          <button id="recordSampleBtn" class="btn rec" onclick="toggleRecordSample()">🎙️ 现场录制 5 秒克隆样本</button>
+          <button id="playSampleBtn" class="btn secondary" style="display:none;" onclick="playReferenceSample()">▶️ 试听已传样本</button>
+          <button id="previewTtsBtn" class="btn ok" onclick="previewVoiceTts()">🔊 试听小人合成声音</button>
+        </div>
+
+        <audio id="audioPlayer" controls style="width:100%; height:36px; display:none;"></audio>
+        <p class="muted" style="margin:6px 0 0;">
+          提示：启动 <code>scripts/voice_service/server.py</code> 后即可点击「🔊 试听小人合成声音」（默认零显卡 Edge-TTS 立刻出声；配置本地 <code>COSYVOICE_API_URL</code> 后自动使用你上传的 5 秒样本克隆音色！）。
+        </p>
+      </div>
+
+      <!-- 全体共享底线规则编辑 -->
+      <div class="section-box" style="margin-bottom:0;">
+        <div class="field" style="margin-bottom:8px;">
+          <label for="fBaseRules">全体小人共享底线规则（<code>base-rules.txt</code>，<code>{{allowed_assets}}</code> 会自动替换为白名单）</label>
+          <textarea id="fBaseRules" style="min-height:95px;"></textarea>
+        </div>
+        <button class="btn secondary" onclick="saveGlobalSettings()">保存共享底线规则</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast"></div>
+
+  <script>
+    const STORAGE_KEY = "iooi_agent_playground_v1";
+    const API_BASE = (window.location.protocol.startsWith("http") && window.location.port === "18080")
+      ? ""
+      : "http://127.0.0.1:18080";
+
+    let authState = loadAuthState();
+    let overview = null;
+    let currentRoleId = null;
+    let isCreating = false;
+    let mediaRecorder = null;
+    let recordChunks = [];
+
+    function loadAuthState() {
+      try { return JSON.parse(localStorage.getItem(STORAGE_KEY) || "{}"); } catch { return {}; }
+    }
+    function saveAuthState() {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(authState));
+    }
+    function toast(msg) {
+      const el = document.getElementById("toast");
+      el.textContent = msg;
+      el.style.display = "block";
+      clearTimeout(window._toastTimer);
+      window._toastTimer = setTimeout(() => { el.style.display = "none"; }, 2800);
+    }
+
+    async function api(method, path, body, isFormData = false) {
+      const headers = { "Accept": "application/json" };
+      if (authState.userJwt) headers["Authorization"] = "Bearer " + authState.userJwt;
+      if (body !== undefined && !isFormData) headers["Content-Type"] = "application/json";
+      const resp = await fetch(API_BASE + path, {
+        method,
+        headers,
+        body: body === undefined ? undefined : (isFormData ? body : JSON.stringify(body))
+      });
+      const text = await resp.text();
+      let data = null;
+      try { data = text ? JSON.parse(text) : null; } catch { data = text; }
+      return { status: resp.status, data };
+    }
+
+    async function ensureLoggedIn() {
+      const notice = document.getElementById("authNotice");
+      if (authState.userJwt) {
+        const check = await api("GET", "/api/agent/roster/admin");
+        if (check.status === 200) {
+          notice.innerHTML = `✅ 已登录管理账号：<strong>${escapeHtml(authState.username || "user")}</strong>`;
+          return check.data;
+        }
+      }
+      // 自动注册并登录体验管理员账号
+      const username = authState.username || ("egg_demo_" + Math.floor(1000 + Math.random() * 9000));
+      const password = "secret123";
+      await api("POST", "/user/register", { username, email: "", password });
+      const login = await api("POST", "/user/login", { username, password });
+      if (login.status !== 200 || !login.data?.token) {
+        notice.textContent = "⚠️ 无法连接后端 18080，请先启动 IooiApplication";
+        return null;
+      }
+      authState.username = username;
+      authState.userJwt = login.data.token;
+      saveAuthState();
+      notice.innerHTML = `✅ 已自动登录管理账号：<strong>${escapeHtml(username)}</strong>`;
+      const res = await api("GET", "/api/agent/roster/admin");
+      return res.status === 200 ? res.data : null;
+    }
+
+    async function refreshOverview(selectId = null) {
+      const data = await ensureLoggedIn();
+      if (!data) return;
+      overview = data;
+
+      document.getElementById("globalMaxSpeakers").value = String(overview.max_speakers_per_turn || 2);
+      document.getElementById("fBaseRules").value = overview.base_rules || "";
+
+      const assetSel = document.getElementById("fAsset");
+      assetSel.innerHTML = "";
+      (overview.allowed_assets || []).forEach(a => {
+        const opt = document.createElement("option");
+        opt.value = a;
+        opt.textContent = a;
+        assetSel.appendChild(opt);
+      });
+
+      renderRoleList();
+      const target = selectId || currentRoleId || (overview.roles[0] && overview.roles[0].id);
+      if (target && overview.roles.some(r => r.id === target)) {
+        selectRole(target);
+      } else if (overview.roles.length) {
+        selectRole(overview.roles[0].id);
+      }
+    }
+
+    function renderRoleList() {
+      const list = document.getElementById("roleList");
+      list.innerHTML = "";
+      overview.roles.forEach(role => {
+        const div = document.createElement("div");
+        div.className = "role-item" + (!isCreating && currentRoleId === role.id ? " active" : "");
+        div.style.setProperty("--item-color", role.led_color);
+        const cloneBadge = role.voice?.has_reference_audio ? `<span class="badge">🎙️ 克隆样本</span>` : "";
+        div.innerHTML = `
+          <div style="display:flex; align-items:center; gap:9px;">
+            <span class="dot" style="background:${role.led_color};"></span>
+            <div>
+              <div style="font-size:13px; font-weight:700;">${escapeHtml(role.name)} <span class="muted">(${escapeHtml(role.id)})</span></div>
+              <div class="muted" style="font-size:11px;">T=${role.temperature} · ${escapeHtml(role.voice?.voice_id || "")}</div>
+            </div>
+          </div>
+          ${cloneBadge}
+        `;
+        div.onclick = () => selectRole(role.id);
+        list.appendChild(div);
+      });
+    }
+
+    function selectRole(roleId) {
+      const role = overview.roles.find(r => r.id === roleId);
+      if (!role) return;
+      isCreating = false;
+      currentRoleId = role.id;
+      document.getElementById("editorTitle").textContent = `编辑角色：${role.name} (${role.id})`;
+      document.getElementById("fId").value = role.id;
+      document.getElementById("fId").disabled = true;
+      document.getElementById("fName").value = role.name;
+      document.getElementById("fTone").value = role.tone || "warm";
+      document.getElementById("fTemp").value = role.temperature;
+      document.getElementById("tempVal").textContent = role.temperature;
+      document.getElementById("fColor").value = role.led_color || "#7C8CFF";
+      document.getElementById("fAsset").value = role.default_asset || "anim_idle";
+      document.getElementById("fAliases").value = (role.aliases || []).join(", ");
+      document.getElementById("fEmotions").value = (role.primary_emotions || []).join(", ");
+      document.getElementById("fFollowups").value = (role.followup_ids || []).join(", ");
+      document.getElementById("fPrompt").value = role.persona_prompt || "";
+
+      document.getElementById("fVoiceId").value = role.voice?.voice_id || "zh-CN-XiaoxiaoNeural";
+      document.getElementById("fSpeed").value = role.voice?.speed ?? 1.0;
+      document.getElementById("fPitch").value = role.voice?.pitch || "+0st";
+
+      const hasRef = Boolean(role.voice?.has_reference_audio);
+      document.getElementById("cloneStatus").textContent = hasRef ? "✅ 已绑定 5 秒克隆参考音频" : "尚未上传参考干声（当前走预设音色）";
+      document.getElementById("playSampleBtn").style.display = hasRef ? "inline-flex" : "none";
+      document.getElementById("uploadSampleBtn").disabled = false;
+      document.getElementById("recordSampleBtn").disabled = false;
+      document.getElementById("deleteBtn").style.display = "inline-flex";
+      renderRoleList();
+    }
+
+    function startCreateRole() {
+      isCreating = true;
+      currentRoleId = null;
+      document.getElementById("editorTitle").textContent = "➕ 新增自定义 Agent 角色";
+      document.getElementById("fId").value = "";
+      document.getElementById("fId").disabled = false;
+      document.getElementById("fName").value = "";
+      document.getElementById("fTone").value = "warm";
+      document.getElementById("fTemp").value = 0.75;
+      document.getElementById("tempVal").textContent = "0.75";
+      document.getElementById("fColor").value = "#A78BFA";
+      document.getElementById("fAsset").value = "anim_gentle_nod";
+      document.getElementById("fAliases").value = "";
+      document.getElementById("fEmotions").value = "neutral";
+      document.getElementById("fFollowups").value = "joy, sadness";
+      document.getElementById("fPrompt").value = "角色：\n性格关键词：\n立场聚焦：\n表达禁区：\n台词示范：\n- “”";
+      document.getElementById("fVoiceId").value = "zh-CN-XiaoyiNeural";
+      document.getElementById("fSpeed").value = 1.0;
+      document.getElementById("fPitch").value = "+0st";
+      document.getElementById("cloneStatus").textContent = "请先保存新建角色，再上传 5 秒克隆干声";
+      document.getElementById("playSampleBtn").style.display = "none";
+      document.getElementById("uploadSampleBtn").disabled = true;
+      document.getElementById("recordSampleBtn").disabled = true;
+      document.getElementById("deleteBtn").style.display = "none";
+      renderRoleList();
+    }
+
+    function splitCsv(str) {
+      return str.split(/[,，]/).map(s => s.trim()).filter(Boolean);
+    }
+
+    async function saveCurrentRole() {
+      const payload = {
+        id: document.getElementById("fId").value.trim(),
+        name: document.getElementById("fName").value.trim(),
+        tone: document.getElementById("fTone").value.trim(),
+        temperature: Number(document.getElementById("fTemp").value),
+        led_color: document.getElementById("fColor").value,
+        default_asset: document.getElementById("fAsset").value,
+        aliases: splitCsv(document.getElementById("fAliases").value),
+        primary_emotions: splitCsv(document.getElementById("fEmotions").value),
+        followup_ids: splitCsv(document.getElementById("fFollowups").value),
+        persona_prompt: document.getElementById("fPrompt").value.trim(),
+        voice: {
+          voice_id: document.getElementById("fVoiceId").value.trim(),
+          speed: Number(document.getElementById("fSpeed").value) || 1.0,
+          pitch: document.getElementById("fPitch").value.trim() || "0st"
+        }
+      };
+
+      const res = isCreating
+        ? await api("POST", "/api/agent/roster/roles", payload)
+        : await api("PUT", `/api/agent/roster/roles/${encodeURIComponent(currentRoleId)}`, payload);
+
+      if (res.status === 200 || res.status === 201) {
+        toast(`✅ 已保存角色「${res.data.name}」并立即热生效！`);
+        await refreshOverview(res.data.id);
+      } else {
+        alert("保存失败: " + JSON.stringify(res.data));
+      }
+    }
+
+    async function deleteCurrentRole() {
+      if (!currentRoleId) return;
+      if (!confirm(`确定要删除角色 ${currentRoleId} 吗？`)) return;
+      const res = await api("DELETE", `/api/agent/roster/roles/${encodeURIComponent(currentRoleId)}`);
+      if (res.status === 204) {
+        toast(`🗑️ 已删除角色 ${currentRoleId}`);
+        currentRoleId = null;
+        await refreshOverview();
+      } else {
+        alert("删除失败: " + JSON.stringify(res.data));
+      }
+    }
+
+    async function saveGlobalSettings() {
+      const res = await api("PUT", "/api/agent/roster/settings", {
+        max_speakers_per_turn: Number(document.getElementById("globalMaxSpeakers").value),
+        base_rules: document.getElementById("fBaseRules").value.trim()
+      });
+      if (res.status === 200) {
+        toast("✅ 全局规则与接力人数已热更新！");
+        await refreshOverview(currentRoleId);
+      } else {
+        alert("保存失败: " + JSON.stringify(res.data));
+      }
+    }
+
+    async function resetDefaults() {
+      if (!confirm("确定一键恢复默认《头脑特工队》5 小人配置吗？")) return;
+      const res = await api("POST", "/api/agent/roster/reset");
+      if (res.status === 200) {
+        toast("♻️ 已恢复默认 5 小人配置！");
+        currentRoleId = null;
+        await refreshOverview();
+      }
+    }
+
+    async function uploadVoiceBlob(blob, filename) {
+      if (!currentRoleId) return;
+      const form = new FormData();
+      form.append("file", blob, filename);
+      const res = await api("POST", `/api/agent/roster/roles/${encodeURIComponent(currentRoleId)}/voice-sample`, form, true);
+      if (res.status === 200) {
+        toast("🎙️ 5 秒音色克隆样本已上传绑定！");
+        await refreshOverview(currentRoleId);
+      } else {
+        alert("上传失败: " + JSON.stringify(res.data));
+      }
+    }
+
+    async function uploadSelectedSample(input) {
+      const file = input.files && input.files[0];
+      if (!file) return;
+      await uploadVoiceBlob(file, file.name);
+      input.value = "";
+    }
+
+    async function toggleRecordSample() {
+      const btn = document.getElementById("recordSampleBtn");
+      if (mediaRecorder && mediaRecorder.state === "recording") {
+        mediaRecorder.stop();
+        btn.textContent = "🎙️ 现场录制 5 秒克隆样本";
+        return;
+      }
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        recordChunks = [];
+        mediaRecorder = new MediaRecorder(stream);
+        mediaRecorder.ondataavailable = e => { if (e.data.size > 0) recordChunks.push(e.data); };
+        mediaRecorder.onstop = async () => {
+          stream.getTracks().forEach(t => t.stop());
+          const blob = new Blob(recordChunks, { type: mediaRecorder.mimeType || "audio/webm" });
+          await uploadVoiceBlob(blob, `${currentRoleId}_sample.webm`);
+        };
+        mediaRecorder.start();
+        btn.textContent = "⏹️ 停止录音并上传（建议 5~10 秒）";
+      } catch (err) {
+        alert("无法打开麦克风：" + err.message);
+      }
+    }
+
+    async function playReferenceSample() {
+      if (!currentRoleId) return;
+      const resp = await fetch(`${API_BASE}/api/agent/roster/roles/${encodeURIComponent(currentRoleId)}/voice-sample`, {
+        headers: { "Authorization": "Bearer " + authState.userJwt }
+      });
+      if (!resp.ok) { alert("读取样本失败"); return; }
+      const blob = await resp.blob();
+      const player = document.getElementById("audioPlayer");
+      player.src = URL.createObjectURL(blob);
+      player.style.display = "block";
+      player.play();
+    }
+
+    async function previewVoiceTts() {
+      const name = document.getElementById("fName").value.trim() || "情绪蛋";
+      const sampleText = `你好呀，我是${name}！很高兴今天能用这个声音陪你一起聊聊天。`;
+      const btn = document.getElementById("previewTtsBtn");
+      btn.disabled = true;
+      btn.textContent = "合成中...";
+      try {
+        const resp = await fetch(API_BASE + "/api/agent/tts", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "Authorization": "Bearer " + authState.userJwt
+          },
+          body: JSON.stringify({
+            text: sampleText,
+            role_id: isCreating ? null : currentRoleId,
+            voice_id: document.getElementById("fVoiceId").value.trim(),
+            speed: Number(document.getElementById("fSpeed").value) || 1.0,
+            pitch: document.getElementById("fPitch").value.trim() || "0st",
+            tone: document.getElementById("fTone").value.trim() || "warm"
+          })
+        });
+        if (!resp.ok) {
+          const err = await resp.text();
+          alert("试听失败（请先启动 scripts/voice_service/server.py）：\n" + err);
+          return;
+        }
+        const blob = await resp.blob();
+        const player = document.getElementById("audioPlayer");
+        player.src = URL.createObjectURL(blob);
+        player.style.display = "block";
+        await player.play();
+        toast("🔊 正在播放 " + (resp.headers.get("X-Speech-Engine") || "TTS"));
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "🔊 试听小人合成声音";
+      }
+    }
+
+    function escapeHtml(str) {
+      return String(str ?? "").replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+    }
+
+    refreshOverview();
+  </script>
+</body>
+</html>

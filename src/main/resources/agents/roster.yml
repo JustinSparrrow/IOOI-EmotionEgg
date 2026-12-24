@@ -23,11 +23,12 @@ roles:
     default_asset: anim_happy_jump
     tone: energetic
     voice:
-      voice_id: zh_female_bright
+      voice_id: zh-CN-XiaoxiaoNeural
       speed: 1.08
       pitch: "+2st"
+      reference_audio: ""
     primary_emotions: [happy, surprise, neutral]
-    followup_ids: [sadness, fear, anger]
+    followup_ids: [sadness, fear, disgust]
 
   - id: sadness
     name: 忧忧
@@ -38,11 +39,12 @@ roles:
     default_asset: anim_hug_warm
     tone: empathetic
     voice:
-      voice_id: zh_female_gentle
+      voice_id: zh-CN-XiaohanNeural
       speed: 0.92
       pitch: "-1st"
+      reference_audio: ""
     primary_emotions: [sad]
-    followup_ids: [joy, fear, anger]
+    followup_ids: [joy, fear, disgust]
 
   - id: anger
     name: 怒怒
@@ -53,11 +55,12 @@ roles:
     default_asset: anim_calm_breathe
     tone: bold
     voice:
-      voice_id: zh_male_passionate
+      voice_id: zh-CN-YunxiNeural
       speed: 1.12
       pitch: "-2st"
-    primary_emotions: [angry, disgust]
-    followup_ids: [sadness, fear, joy]
+      reference_audio: ""
+    primary_emotions: [angry]
+    followup_ids: [sadness, disgust, fear]
 
   - id: fear
     name: 怕怕
@@ -68,8 +71,25 @@ roles:
     default_asset: anim_curious_tilt
     tone: cautious
     voice:
-      voice_id: zh_male_nervous
+      voice_id: zh-CN-YunjianNeural
       speed: 1.02
       pitch: "+1st"
+      reference_audio: ""
     primary_emotions: [fear]
-    followup_ids: [joy, sadness, anger]
+    followup_ids: [joy, sadness, disgust]
+
+  - id: disgust
+    name: 厌厌
+    aliases: [厌厌, 绿绿, disgust, 讨厌, 嫌弃]
+    prompt_file: agents/personas/disgust.txt
+    temperature: 0.78
+    led_color: "#6EE7B7"
+    default_asset: anim_gentle_nod
+    tone: sassy
+    voice:
+      voice_id: zh-CN-XiaoyiNeural
+      speed: 1.04
+      pitch: "+1st"
+      reference_audio: ""
+    primary_emotions: [disgust]
+    followup_ids: [anger, joy, sadness]

@@ -37,7 +37,8 @@ import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 @Import({SecurityConfig.class, GlobalExceptionHandler.class, JwtService.class, AgentRosterLoader.class})
 @TestPropertySource(properties = {
         "app.jwt.secret=iooi-discussion-controller-test-secret-32-bytes!",
-        "app.jwt.expire-hours=72"
+        "app.jwt.expire-hours=72",
+        "app.agents.data-dir=${java.io.tmpdir}/iooi-disc-test-agents"
 })
 class DiscussionControllerTest {
 
@@ -54,8 +55,8 @@ class DiscussionControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$[0].id").value("joy"))
                 .andExpect(jsonPath("$[0].name").value("乐乐"))
-                .andExpect(jsonPath("$[0].voice.voice_id").value("zh_female_bright"))
-                .andExpect(jsonPath("$.length()").value(4));
+                .andExpect(jsonPath("$[0].voice.voice_id").value("zh-CN-XiaoxiaoNeural"))
+                .andExpect(jsonPath("$.length()").value(5));
     }
 
     @Test

@@ -329,10 +329,11 @@
         <span id="deviceInfo">-</span>
       </div>
 
-      <div style="display:flex; gap:8px;">
+      <div style="display:flex; gap:8px; margin-bottom:8px;">
         <button id="initBtn" class="btn btn-block" onclick="quickSetup()">一键就绪（自动绑定蛋）</button>
         <button class="btn secondary" title="清空本地缓存凭证" onclick="resetState()">重置</button>
       </div>
+      <a class="btn secondary btn-block" style="text-decoration:none; display:block; text-align:center;" href="agent-admin.html">🛠️ 管理 Agents（增删/Prompt/5秒克隆）</a>
 
       <div class="roster-section">
         <div class="section-title">
@@ -368,7 +369,10 @@
           <strong style="font-size:15px;">圆桌讨论控制台</strong>
           <span id="epochBadge" style="font-size:12px; color:var(--muted); margin-left:8px;">Epoch #0</span>
         </div>
-        <div style="display:flex; align-items:center; gap:8px;">
+        <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+          <label style="font-size:12px; color:var(--muted); display:flex; align-items:center; gap:4px; cursor:pointer;">
+            <input id="enableTts" type="checkbox" checked /> 🔊 语音播报
+          </label>
           <label style="font-size:12px; color:var(--muted);" for="maxSpeakers">人数:</label>
           <select id="maxSpeakers" class="ctrl-input">
             <option value="2" selected>2 位接力</option>
@@ -376,7 +380,7 @@
             <option value="1">1 位单聊</option>
           </select>
           <label style="font-size:12px; color:var(--muted);" for="sessionKey">会话:</label>
-          <input id="sessionKey" class="ctrl-input" style="width:130px;" value="sess-council-1" />
+          <input id="sessionKey" class="ctrl-input" style="width:120px;" value="sess-council-1" />
         </div>
       </div>
 
@@ -399,6 +403,7 @@
       </div>
 
       <div class="composer">
+        <button id="micBtn" class="btn secondary" title="点击开始录音，再点发送给语音服务做 ASR+情绪识别" onclick="toggleVoiceRecord()">🎙️ 说话</button>
         <input id="textInput" type="text" placeholder="随时发言或中途插话补充...（回车发送）" onkeydown="if(event.key==='Enter') sendDiscussion()" />
         <button id="sendBtn" class="btn" onclick="sendDiscussion()">发送</button>
       </div>
@@ -416,6 +421,49 @@
     let currentAbortController = null;
     let currentEpoch = 0;
     let state = loadState();
+
+    // 顺序音频播报队列：按小人接力顺序依次出声；一旦 Barge-In 打断立刻停播清空！
+    const audioQueue = [];
+    let currentAudio = null;
+    let voiceRecorder = null;
+    let voiceChunks = [];
+
+    function stopAndClearAudioQueue() {
+      audioQueue.length = 0;
+      if (currentAudio) {
+        currentAudio.pause();
+        currentAudio.src = "";
+        currentAudio = null;
+      }
+    }
+
+    function enqueueBase64Audio(contentType, base64Data) {
+      const binary = atob(base64Data);
+      const bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+      const url = URL.createObjectURL(new Blob([bytes], { type: contentType || "audio/mpeg" }));
+      audioQueue.push(url);
+      if (!currentAudio) playNextAudio();
+    }
+
+    function playNextAudio() {
+      if (audioQueue.length === 0) {
+        currentAudio = null;
+        return;
+      }
+      const nextUrl = audioQueue.shift();
+      const audio = new Audio(nextUrl);
+      currentAudio = audio;
+      audio.onended = () => {
+        URL.revokeObjectURL(nextUrl);
+        playNextAudio();
+      };
+      audio.onerror = () => {
+        URL.revokeObjectURL(nextUrl);
+        playNextAudio();
+      };
+      audio.play().catch(() => playNextAudio());
+    }
 
     function loadState() {
       try { return JSON.parse(localStorage.getItem(STORAGE_KEY) || "{}"); } catch { return {}; }
@@ -635,6 +683,8 @@
         currentAbortController.abort();
         currentAbortController = null;
       }
+      // 一旦用户新发言或打断，立刻静音清空正在排队的旧语音
+      stopAndClearAudioQueue();
 
       const controller = new AbortController();
       currentAbortController = controller;
@@ -664,7 +714,8 @@
             preferred_speaker: preferredSpeaker,
             max_speakers: maxSpeakers,
             interrupted_epoch: interruptedEpoch,
-            network_state: "wifi"
+            network_state: "wifi",
+            enable_tts: document.getElementById("enableTts").checked
           }),
           signal: controller.signal
         });
@@ -714,17 +765,109 @@
       let payload;
       try { payload = JSON.parse(dataLines.join("\n")); } catch { return; }
 
-      if (eventName === "session_started") {
+      if (eventName === "asr_result") {
+        appendUserBubble(payload.emotion_label || "neutral", `🎙️ ${payload.text}（声学识别: ${payload.engine}）`, false);
+      } else if (eventName === "session_started") {
         currentEpoch = payload.epoch;
         document.getElementById("epochBadge").textContent = `Epoch #${payload.epoch}`;
       } else if (eventName === "speaker_turn") {
         appendSpeakerTurn(payload);
+      } else if (eventName === "speaker_audio") {
+        if (payload.epoch === currentEpoch && payload.audio_base64) {
+          enqueueBase64Audio(payload.content_type, payload.audio_base64);
+        }
       } else if (eventName === "discussion_done") {
         const toolsInfo = (payload.tools || []).map(t => `🔧${t.name}(${t.duration_ms}ms)`).join(" ");
         appendSysMsg(`💬 本轮接力结束（run #${payload.run_id || "-"} · ${payload.status}${toolsInfo ? " · " + toolsInfo : ""}）— 话筒交回给你啦`);
         document.getElementById("currentSpeaker").textContent = "等你插话中…";
       } else if (eventName === "discussion_interrupted") {
         appendSysMsg(`⚡ Epoch #${payload.epoch} 已被你的新插话（Epoch #${payload.superseded_by}）平滑接管`);
+      }
+    }
+
+    // 🎙️ 浏览器麦克风录音 -> POST /api/agent/voice/stream（服务端 SenseVoice 转写 + 声学情绪 + 多小人接力语音）
+    async function toggleVoiceRecord() {
+      const btn = document.getElementById("micBtn");
+      if (voiceRecorder && voiceRecorder.state === "recording") {
+        voiceRecorder.stop();
+        btn.textContent = "🎙️ 说话";
+        btn.classList.remove("interrupt");
+        return;
+      }
+      if (!state.deviceToken) {
+        await quickSetup();
+        if (!state.deviceToken) return;
+      }
+      // 开始说话本身就是一次 Barge-In：立刻静音停播旧小人语音！
+      stopAndClearAudioQueue();
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        voiceChunks = [];
+        voiceRecorder = new MediaRecorder(stream);
+        voiceRecorder.ondataavailable = e => { if (e.data.size > 0) voiceChunks.push(e.data); };
+        voiceRecorder.onstop = async () => {
+          stream.getTracks().forEach(t => t.stop());
+          const blob = new Blob(voiceChunks, { type: voiceRecorder.mimeType || "audio/webm" });
+          await sendVoiceBlob(blob);
+        };
+        voiceRecorder.start();
+        btn.textContent = "⏹️ 说完了";
+        btn.classList.add("interrupt");
+      } catch (err) {
+        alert("无法打开麦克风：" + err.message);
+      }
+    }
+
+    async function sendVoiceBlob(blob) {
+      let interruptedEpoch = null;
+      if (currentAbortController) {
+        interruptedEpoch = currentEpoch;
+        currentAbortController.abort();
+        currentAbortController = null;
+      }
+      const controller = new AbortController();
+      currentAbortController = controller;
+      setStreamingUi(true);
+
+      const form = new FormData();
+      form.append("file", blob, "voice.webm");
+      form.append("session_key", document.getElementById("sessionKey").value.trim() || "sess-council-1");
+      form.append("max_speakers", document.getElementById("maxSpeakers").value || "2");
+      if (preferredSpeaker) form.append("preferred_speaker", preferredSpeaker);
+      if (interruptedEpoch !== null) form.append("interrupted_epoch", String(interruptedEpoch));
+
+      try {
+        const resp = await fetch(API_BASE + "/api/agent/voice/stream", {
+          method: "POST",
+          headers: {
+            "Accept": "text/event-stream",
+            "Authorization": "Bearer " + state.deviceToken
+          },
+          body: form,
+          signal: controller.signal
+        });
+        if (!resp.ok) {
+          appendSysMsg(`⚠️ 语音流返回 HTTP ${resp.status}: ${await resp.text()}`);
+          return;
+        }
+        const reader = resp.body.getReader();
+        const decoder = new TextDecoder("utf-8");
+        let buffer = "";
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          const frames = buffer.split("\n\n");
+          buffer = frames.pop() || "";
+          for (const frame of frames) handleSseFrame(frame);
+        }
+      } catch (err) {
+        if (err.name !== "AbortError") appendSysMsg("⚠️ 语音流连接异常：" + (err.message || String(err)));
+      } finally {
+        if (currentAbortController === controller) {
+          currentAbortController = null;
+          setStreamingUi(false);
+        }
       }
     }
 

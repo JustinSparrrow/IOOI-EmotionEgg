@@ -55,8 +55,36 @@ public record DiscussionStreamRequest(
 
         @JsonProperty("network_state")
         @Size(max = 32, message = "network_state 长度不能超过 32 字符")
-        String networkState
+        String networkState,
+
+        /**
+         * 是否在每个小人发言后同步调用 SpeechGateway 合成语音并通过 SSE {@code speaker_audio} 下发。
+         */
+        @JsonProperty("enable_tts")
+        Boolean enableTts
 ) {
+    /**
+     * 兼容未传 {@code enable_tts} 的 9 参便捷构造器（默认关闭 TTS）。
+     */
+    public DiscussionStreamRequest(
+            String sessionKey,
+            String eventId,
+            OffsetDateTime occurredAt,
+            String text,
+            String emotionLabel,
+            String preferredSpeaker,
+            Integer maxSpeakers,
+            Long interruptedEpoch,
+            String networkState
+    ) {
+        this(sessionKey, eventId, occurredAt, text, emotionLabel,
+                preferredSpeaker, maxSpeakers, interruptedEpoch, networkState, false);
+    }
+
+    public boolean isTtsEnabled() {
+        return Boolean.TRUE.equals(enableTts);
+    }
+
     public EmotionUploadRequest toEmotionUploadRequest() {
         return new EmotionUploadRequest(
                 eventId, occurredAt, text, emotionLabel, "", "", "", networkState

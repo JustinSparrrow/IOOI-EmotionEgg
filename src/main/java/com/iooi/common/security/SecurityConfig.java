@@ -72,19 +72,23 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
                         .requestMatchers(HttpMethod.GET,
                                 "/", "/healthz", "/actuator/health", "/actuator/info",
-                                "/agent-playground.html", "/favicon.ico", "/api/agent/roster"
+                                "/agent-playground.html", "/agent-admin.html", "/favicon.ico", "/api/agent/roster"
                         ).permitAll()
                         .requestMatchers(HttpMethod.POST, "/user/register", "/user/login").permitAll()
                         // 硬件设备 Bearer Token 专属路由（ROLE_DEVICE）
                         .requestMatchers(HttpMethod.POST,
-                                "/api/emotion/upload", "/api/agent/turns", "/api/agent/discussions/stream"
+                                "/api/emotion/upload", "/api/agent/turns",
+                                "/api/agent/discussions/stream", "/api/agent/voice/stream"
                         ).hasRole("DEVICE")
+                        // TTS 试听允许用户管理页与设备端调用
+                        .requestMatchers(HttpMethod.POST, "/api/agent/tts").hasAnyRole("USER", "DEVICE")
                         // 用户 JWT 专属路由（ROLE_USER）
                         .requestMatchers("/log/**").hasRole("USER")
                         .requestMatchers("/api/devices/**").hasRole("USER")
                         .requestMatchers("/api/emotion/all", "/api/emotion-years", "/api/emotions/**").hasRole("USER")
                         .requestMatchers("/api/reports/**").hasRole("USER")
                         .requestMatchers("/api/agent/runs/**", "/api/agent/memories/**", "/api/agent/memory-preference").hasRole("USER")
+                        .requestMatchers("/api/agent/roster/**").hasRole("USER")
                         .anyRequest().authenticated()
                 )
                 .exceptionHandling(ex -> ex
@@ -135,7 +139,7 @@ public class SecurityConfig {
         config.setAllowedOriginPatterns(List.of("http://localhost:*", "http://127.0.0.1:*"));
         config.setAllowedMethods(List.of("GET", "POST", "PUT", "DELETE", "OPTIONS"));
         config.setAllowedHeaders(List.of("*"));
-        config.setExposedHeaders(List.of("Retry-After", "Cache-Control"));
+        config.setExposedHeaders(List.of("Retry-After", "Cache-Control", "X-Speech-Engine"));
         config.setMaxAge(3600L);
         UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();
         source.registerCorsConfiguration("/**", config);

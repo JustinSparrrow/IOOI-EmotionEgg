@@ -15,6 +15,16 @@ public final class DiscussionStreamEvents {
     }
 
     /**
+     * 事件 0 ({@code asr_result})：语音输入时，第一时间返回转写出的文字与声学情绪识别结果。
+     */
+    public record AsrResultEvent(
+            String text,
+            @JsonProperty("emotion_label") String emotionLabel,
+            double confidence,
+            String engine
+    ) {}
+
+    /**
      * 事件 1 ({@code session_started})：通知前端/树莓派本次讨论的代次号与计划上场小人顺序。
      */
     public record SessionStartedEvent(
@@ -52,6 +62,18 @@ public final class DiscussionStreamEvents {
     }
 
     /**
+     * 事件 2b ({@code speaker_audio})：与对应 {@code speaker_turn} 绑定的合成语音（Base64 音频，供前端/树莓派排队播放）。
+     */
+    public record SpeakerAudioEvent(
+            long epoch,
+            @JsonProperty("turn_index") int turnIndex,
+            @JsonProperty("speaker_id") String speakerId,
+            @JsonProperty("content_type") String contentType,
+            @JsonProperty("audio_base64") String audioBase64,
+            String engine
+    ) {}
+
+    /**
      * 事件 3 ({@code discussion_done})：本轮讨论自然交回话筒给用户并完成落库审计。
      */
     public record DiscussionDoneEvent(
@@ -83,9 +105,11 @@ public final class DiscussionStreamEvents {
             @JsonProperty("default_asset") String defaultAsset,
             String tone,
             double temperature,
-            SpeakerTurnEvent.VoiceCue voice
+            SpeakerTurnEvent.VoiceCue voice,
+            @JsonProperty("has_reference_audio") boolean hasReferenceAudio
     ) {
         public static RosterRoleView from(AgentPersonaProfile role) {
+            boolean hasRef = role.voice().referenceAudio() != null && !role.voice().referenceAudio().isBlank();
             return new RosterRoleView(
                     role.id(),
                     role.name(),
@@ -94,7 +118,8 @@ public final class DiscussionStreamEvents {
                     role.defaultAsset(),
                     role.tone(),
                     role.temperature(),
-                    SpeakerTurnEvent.VoiceCue.from(role.voice())
+                    SpeakerTurnEvent.VoiceCue.from(role.voice()),
+                    hasRef
             );
         }
     }

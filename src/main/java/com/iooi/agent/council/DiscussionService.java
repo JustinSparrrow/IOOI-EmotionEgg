@@ -1,9 +1,11 @@
 package com.iooi.agent.council;
 
 import com.iooi.agent.dto.AgentTurnResponse.ToolCallItem;
+import com.iooi.agent.dto.DiscussionStreamEvents.AsrResultEvent;
 import com.iooi.agent.dto.DiscussionStreamEvents.DiscussionDoneEvent;
 import com.iooi.agent.dto.DiscussionStreamEvents.DiscussionInterruptedEvent;
 import com.iooi.agent.dto.DiscussionStreamEvents.SessionStartedEvent;
+import com.iooi.agent.dto.DiscussionStreamEvents.SpeakerAudioEvent;
 import com.iooi.agent.dto.DiscussionStreamEvents.SpeakerTurnEvent;
 import com.iooi.agent.dto.DiscussionStreamEvents.SpeakerTurnEvent.VoiceCue;
 import com.iooi.agent.dto.DiscussionStreamRequest;
@@ -26,6 +28,9 @@ import com.iooi.agent.service.AgentSessionLeaseManager.LeaseToken;
 import com.iooi.agent.service.AgentSessionLeaseManager.ToolAuditRecord;
 import com.iooi.agent.service.AgentTurnService;
 import com.iooi.agent.service.SafetyGuard;
+import com.iooi.agent.speech.SpeechGateway;
+import com.iooi.agent.speech.SpeechGateway.SynthesizedAudio;
+import com.iooi.agent.speech.SpeechGateway.TranscriptionResult;
 import com.iooi.common.web.ApiException;
 import com.iooi.emotion.dto.EmotionUploadResponse;
 import com.iooi.emotion.repository.EmotionInteractionRepository;
@@ -38,9 +43,11 @@ import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.Collections;
 import java.util.List;
 import java.util.Optional;
+import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -80,6 +87,7 @@ public class DiscussionService {
     private final DiscussionGuardrails guardrails;
     private final SafetyGuard safetyGuard;
     private final LlmGateway llmGateway;
+    private final SpeechGateway speechGateway;
     private final LlmProperties llmProperties;
     private final UserRepository userRepository;
     private final AgentRunRepository runRepository;
@@ -99,6 +107,7 @@ public class DiscussionService {
             DiscussionGuardrails guardrails,
             SafetyGuard safetyGuard,
             LlmGateway llmGateway,
+            SpeechGateway speechGateway,
             LlmProperties llmProperties,
             UserRepository userRepository,
             AgentRunRepository runRepository,
@@ -114,6 +123,7 @@ public class DiscussionService {
         this.guardrails = guardrails;
         this.safetyGuard = safetyGuard;
         this.llmGateway = llmGateway;
+        this.speechGateway = speechGateway;
         this.llmProperties = llmProperties;
         this.userRepository = userRepository;
         this.runRepository = runRepository;
@@ -169,6 +179,77 @@ public class DiscussionService {
             }
         });
 
+        return emitter;
+    }
+
+    /**
+     * 全链路语音交互 SSE 入口（树莓派/网页传短音频 → ASR + 声学情绪识别 → 多小人接力讨论 + 逐条语音合成下发）。
+     */
+    public SseEmitter startVoiceDiscussionStream(
+            Long userId,
+            Long deviceId,
+            byte[] audioBytes,
+            String filename,
+            String contentType,
+            String sessionKey,
+            String preferredSpeaker,
+            Integer maxSpeakers,
+            Long interruptedEpoch
+    ) {
+        String cleanSession = (sessionKey == null || sessionKey.isBlank()) ? "sess-voice-default" : sessionKey.trim();
+        // 1. 先做语音转文字 + 声学情绪识别（SenseVoice-Small 等合一模型）
+        TranscriptionResult asr = speechGateway.transcribeAndDetectEmotion(audioBytes, filename, contentType);
+        String eventId = "voice-" + System.currentTimeMillis() + "-" + UUID.randomUUID().toString().substring(0, 6);
+        DiscussionStreamRequest req = new DiscussionStreamRequest(
+                cleanSession,
+                eventId,
+                OffsetDateTime.now(SHANGHAI),
+                asr.text(),
+                asr.emotionLabel(),
+                preferredSpeaker,
+                maxSpeakers,
+                interruptedEpoch,
+                "wifi",
+                true
+        );
+
+        EmotionUploadResponse uploaded = emotionService.uploadInternal(
+                userId, deviceId, req.toEmotionUploadRequest(), cleanSession
+        );
+        long leaseSeconds = Math.max(25L, llmProperties.timeoutSeconds() * 3L);
+        LeaseToken lease = leaseManager.preemptEpoch(userId, deviceId, cleanSession, leaseSeconds);
+        epochRegistry.advance(lease.sessionId(), lease.leaseVersion());
+
+        SseEmitter emitter = new SseEmitter(SSE_TIMEOUT_MS);
+        AtomicBoolean clientDisconnected = new AtomicBoolean(false);
+        emitter.onCompletion(() -> clientDisconnected.set(true));
+        emitter.onTimeout(() -> clientDisconnected.set(true));
+        emitter.onError(ex -> clientDisconnected.set(true));
+
+        streamExecutor.submit(() -> {
+            try {
+                // 第一时间推 asr_result，让前端/树莓派立刻显示识别文字与声学情绪
+                sendEventQuietly(emitter, "asr_result", new AsrResultEvent(
+                        asr.text(), asr.emotionLabel(), asr.confidence(), asr.engine()
+                ), clientDisconnected);
+
+                executeDiscussionPipeline(
+                        userId, deviceId, lease, uploaded.id(), asr.text(), asr.emotionLabel(), req,
+                        clientDisconnected,
+                        (eventName, payload) -> sendEventQuietly(emitter, eventName, payload, clientDisconnected)
+                );
+                if (!clientDisconnected.get()) {
+                    emitter.complete();
+                }
+            } catch (Exception ex) {
+                log.error("Voice discussion stream failed (sessionId={}, epoch={})",
+                        lease.sessionId(), lease.leaseVersion(), ex);
+                leaseManager.releaseLeaseQuietly(lease);
+                if (!clientDisconnected.get()) {
+                    emitter.completeWithError(ex);
+                }
+            }
+        });
         return emitter;
     }
 
@@ -303,6 +384,24 @@ public class DiscussionService {
             spokenPlainReplies.add(turn.text());
             taggedMessages.add("[" + role.name() + "] " + turn.text());
             eventSink.accept("speaker_turn", turn);
+
+            // 若开启语音合成（enable_tts=true），紧接着合成该小人专属音色并通过 speaker_audio 推送
+            if (req.isTtsEnabled() && !isPreemptedOrDisconnected(lease, clientDisconnected)) {
+                Optional<SynthesizedAudio> audioOpt = speechGateway.synthesize(
+                        turn.text(), role.voice(), normalizedEmotion, turn.tone()
+                );
+                if (audioOpt.isPresent() && !isPreemptedOrDisconnected(lease, clientDisconnected)) {
+                    SynthesizedAudio audio = audioOpt.get();
+                    eventSink.accept("speaker_audio", new SpeakerAudioEvent(
+                            lease.leaseVersion(),
+                            idx,
+                            role.id(),
+                            audio.contentType(),
+                            Base64.getEncoder().encodeToString(audio.audioBytes()),
+                            audio.engine()
+                    ));
+                }
+            }
         }
 
         List<ToolAuditRecord> toolAudits = toolsObj == null ? List.of() : toolsObj.getAuditRecords();
@@ -511,6 +610,9 @@ public class DiscussionService {
             case "fear" -> turnIndex == 0
                     ? "等等等等！先别急，咱们先把最容易出岔子的那个关键点单独检查一遍，确认没漏洞心里才踏实！"
                     : "话是这么说啦" + prevName + "，不过咱们顺手列个 3 分钟检查清单留个备份总没错吧？";
+            case "disgust" -> turnIndex == 0
+                    ? "咦，这种又费神又没回报的烂摊子也值得你纠结这么久呀？先挑体面又省力的办法解决掉算啦！"
+                    : "行吧行吧" + prevName + "，看在 TA 这么认真的份上我就附议一半，但下次可别再委屈自己接这种糟心活咯！";
             default -> turnIndex == 0
                     ? "我听到你说的「" + abbreviate(userText) + "」啦，咱们一起聊聊看？"
                     : "听完" + prevName + "的话，我也觉得可以从另一个角度看看，你现在最在意哪一点呀？";

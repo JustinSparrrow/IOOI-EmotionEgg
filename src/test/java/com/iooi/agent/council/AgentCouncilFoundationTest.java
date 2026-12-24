@@ -18,7 +18,8 @@ class AgentCouncilFoundationTest {
     @Test
     void loadsInsideOutRosterAndPersonasFromExternalFiles() {
         assertThat(rosterLoader.getMaxSpeakersPerTurn()).isEqualTo(2);
-        assertThat(rosterLoader.getAllRoles()).hasSize(4);
+        assertThat(rosterLoader.getAllRoles()).hasSize(5);
+        assertThat(rosterLoader.findById("disgust")).isPresent();
         assertThat(rosterLoader.getRenderedBaseRules()).contains("anim_happy_jump").contains("JSON");
 
         for (AgentPersonaProfile role : rosterLoader.getAllRoles()) {

@@ -42,6 +42,12 @@ spring:
       password: ${REDIS_PASSWORD:}
       timeout: 2s
 
+  # 语音与 5 秒音色克隆样本上传大小放宽至 12MB（默认仅 1MB，高采样率 WAV 易超限）
+  servlet:
+    multipart:
+      max-file-size: 12MB
+      max-request-size: 12MB
+
   # JSON 序列化统一时区
   jackson:
     time-zone: Asia/Shanghai
@@ -74,6 +80,14 @@ app:
     timeout-seconds: ${LLM_TIMEOUT_SECONDS:15}
     # 应用层安全兜底：每用户每日最大对话轮次（0 表示不限；防止树莓派异常死循环刷爆余额）
     daily-turn-limit: ${LLM_DAILY_TURN_LIMIT:100}
+  agents:
+    # 可热更新的 Agent 配置与 5 秒音色克隆样本持久化目录（已加入 .gitignore）
+    data-dir: ${AGENTS_DATA_DIR:data/agents}
+  speech:
+    # http: 对接本地 Python 语音微服务（scripts/voice_service/server.py）；stub: 关闭外部语音服务
+    provider: ${SPEECH_PROVIDER:http}
+    base-url: ${SPEECH_BASE_URL:http://127.0.0.1:18090}
+    timeout-seconds: ${SPEECH_TIMEOUT_SECONDS:20}
 
 # Spring Boot Actuator：仅暴露基础健康与元信息端点
 management:

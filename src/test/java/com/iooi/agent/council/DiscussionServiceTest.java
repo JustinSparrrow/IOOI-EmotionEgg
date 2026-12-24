@@ -25,6 +25,7 @@ import com.iooi.agent.repository.AgentRunRepository;
 import com.iooi.agent.service.AgentSessionLeaseManager;
 import com.iooi.agent.service.AgentSessionLeaseManager.LeaseToken;
 import com.iooi.agent.service.SafetyGuard;
+import com.iooi.agent.speech.StubSpeechGateway;
 import com.iooi.emotion.repository.EmotionInteractionRepository;
 import com.iooi.emotion.service.EmotionService;
 import com.iooi.user.entity.UserEntity;
@@ -73,6 +74,7 @@ class DiscussionServiceTest {
                 new DiscussionGuardrails(),
                 new SafetyGuard(),
                 llmGateway,
+                new StubSpeechGateway(),
                 new LlmProperties("deepseek", 15, 100),
                 userRepository,
                 runRepository,

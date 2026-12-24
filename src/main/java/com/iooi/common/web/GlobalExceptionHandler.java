@@ -14,6 +14,7 @@ import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 /**
  * 全局异常统一处理器（Spring MVC 专属异常切面）。
@@ -50,6 +51,13 @@ public class GlobalExceptionHandler {
     public ResponseEntity<ApiError> handleBadRequest(Exception ex) {
         log.debug("Request rejected as 400: {}", ex.getMessage());
         return ResponseEntity.badRequest().body(ApiError.of("BAD_REQUEST", "请求参数格式不合法"));
+    }
+
+    @ExceptionHandler(NoResourceFoundException.class)
+    public ResponseEntity<ApiError> handleNotFound(NoResourceFoundException ex) {
+        // 浏览器自动请求 /favicon.ico 等缺失静态资源时静默返回 404，不再往日志刷 130 行异常栈
+        return ResponseEntity.status(HttpStatus.NOT_FOUND)
+                .body(ApiError.of("NOT_FOUND", "资源不存在"));
     }
 
     @ExceptionHandler(Exception.class)

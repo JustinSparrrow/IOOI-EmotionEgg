@@ -50,31 +50,48 @@ def _resolve_models_root() -> Path:
     return path if path.is_absolute() else (PROJECT_ROOT / path).resolve()
 
 
-def _init_logger() -> logging.Logger:
-    """初始化控制台 + 日志文件双输出；本地开发默认每次启动覆盖旧日志（生产设 VOICE_LOG_OVERWRITE=0 切回滚动保留）。"""
+def configure_logger(*, reset_file: bool = False) -> logging.Logger:
+    """
+    初始化或重挂 `iooi.voice` 日志器（支持控制台 + 文件双输出）。
+
+    注意：uvicorn 启动时会调用 `logging.config.dictConfig`，即使 `disable_existing_loggers=False`
+    也可能关闭既有 FileHandler 的文件流；因此在 FastAPI `lifespan` 启动后需调用一次
+    `configure_logger(reset_file=False)` 重新挂载活跃的 FileHandler，确保全程可靠落盘。
+    """
     log = logging.getLogger("iooi.voice")
     log.setLevel(logging.INFO)
-    if not log.handlers:
-        formatter = logging.Formatter(
-            fmt="%(asctime)s  %(levelname)-5s --- [iooi-voice-service] %(message)s",
-            datefmt="%Y-%m-%dT%H:%M:%S",
+    log.propagate = False
+    log.disabled = False
+
+    # 清理旧 handler（避免重复输出或使用已被 uvicorn dictConfig 关闭的失效流）
+    for h in list(log.handlers):
+        log.removeHandler(h)
+        try:
+            h.close()
+        except Exception:
+            pass
+
+    formatter = logging.Formatter(
+        fmt="%(asctime)s  %(levelname)-5s --- [iooi-voice-service] %(message)s",
+        datefmt="%Y-%m-%dT%H:%M:%S",
+    )
+    overwrite = os.environ.get("VOICE_LOG_OVERWRITE", "1") != "0"
+    if overwrite:
+        mode = "w" if reset_file else "a"
+        file_handler: logging.Handler = logging.FileHandler(LOG_FILE, mode=mode, encoding="utf-8")
+    else:
+        file_handler = RotatingFileHandler(
+            LOG_FILE, maxBytes=10 * 1024 * 1024, backupCount=7, encoding="utf-8"
         )
-        overwrite = os.environ.get("VOICE_LOG_OVERWRITE", "1") != "0"
-        if overwrite:
-            file_handler: logging.Handler = logging.FileHandler(LOG_FILE, mode="w", encoding="utf-8")
-        else:
-            file_handler = RotatingFileHandler(
-                LOG_FILE, maxBytes=10 * 1024 * 1024, backupCount=7, encoding="utf-8"
-            )
-        file_handler.setFormatter(formatter)
-        console_handler = logging.StreamHandler()
-        console_handler.setFormatter(formatter)
-        log.addHandler(file_handler)
-        log.addHandler(console_handler)
+    file_handler.setFormatter(formatter)
+    console_handler = logging.StreamHandler()
+    console_handler.setFormatter(formatter)
+    log.addHandler(file_handler)
+    log.addHandler(console_handler)
     return log
 
 
-logger = _init_logger()
+logger = configure_logger(reset_file=True)
 
 # ---------------------------------------------------------------------------
 # 模型路径与服务端点配置

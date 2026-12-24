@@ -17,6 +17,7 @@ IOOI 情绪蛋 — 本地 Python 语音微服务（SenseVoice-Small 声学情绪
 """
 
 import asyncio
+from contextlib import asynccontextmanager
 import io
 import json
 import logging
@@ -27,6 +28,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from typing import Optional
 import urllib.request
@@ -60,7 +62,23 @@ if not logger.handlers:
     logger.addHandler(file_handler)
     logger.addHandler(console_handler)
 
-app = FastAPI(title="IOOI EmotionEgg Voice Service", version="2.0.0")
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    """启动后后台静默预热本地模型（不阻塞端口就绪，避免首次点击试听等待冷加载超时）。"""
+    def _preload():
+        if (COSYVOICE_MODEL_DIR / "cosyvoice2.yaml").is_file():
+            logger.info("[preload] Warming up CosyVoice2-0.5B into GPU...")
+            get_cosyvoice_model()
+        if SENSEVOICE_MODEL_DIR.is_dir():
+            logger.info("[preload] Warming up SenseVoice-Small on CPU...")
+            get_sensevoice_model()
+
+    if os.environ.get("VOICE_PRELOAD", "1") != "0":
+        threading.Thread(target=_preload, name="voice-model-preload", daemon=True).start()
+    yield
+
+
+app = FastAPI(title="IOOI EmotionEgg Voice Service", version="2.1.0", lifespan=lifespan)
 
 # ---------------------------------------------------------------------------
 # 模型路径与开关配置
@@ -75,11 +93,13 @@ SENSEVOICE_MODEL_ID = os.environ.get("SENSEVOICE_MODEL_ID", "iic/SenseVoiceSmall
 COSYVOICE_API_URL = os.environ.get("COSYVOICE_API_URL", "").strip().rstrip("/")
 DEFAULT_FALLBACK_VOICE = "zh-CN-XiaoxiaoNeural"
 
-# 全局单例模型与单卡 GPU 串行信号量（防止多 Agent / 多用户并发 OOM 爆显存）
+# 全局单例模型、线程初始化锁与单卡 GPU 串行信号量（防止预热与请求并发加载或 OOM 爆显存）
 _sensevoice_model = None
 _sensevoice_load_error: Optional[str] = None
+_sensevoice_init_lock = threading.Lock()
 _cosyvoice_model = None
 _cosyvoice_load_error: Optional[str] = None
+_cosyvoice_init_lock = threading.Lock()
 _gpu_semaphore = asyncio.Semaphore(1)
 
 # 转换后的 16kHz 单声道参考音频缓存（避免每次说话重复转码）
@@ -103,10 +123,10 @@ def resolve_ffmpeg_exe() -> Optional[str]:
         return "ffmpeg"
 
 
-def ensure_16k_mono_wav(src_path: str, cache_key: Optional[str] = None) -> str:
+def ensure_16k_mono_wav(src_path: str, cache_key: Optional[str] = None, max_seconds: Optional[int] = None) -> str:
     """
     将任意浏览器/硬件音频（webm/opus/mp3/m4a/高采样率 wav）转为 16kHz 单声道 PCM WAV。
-    若提供 cache_key 且源文件未修改，直接复用缓存文件。
+    若提供 cache_key 且源文件未修改，直接复用缓存文件；若提供 max_seconds（如参考干声限 15 秒），自动截断避免超 30 秒报错。
     """
     src = Path(src_path)
     if cache_key:
@@ -122,11 +142,15 @@ def ensure_16k_mono_wav(src_path: str, cache_key: Optional[str] = None) -> str:
         ffmpeg_exe or "ffmpeg",
         "-y",
         "-i", str(src),
+    ]
+    if max_seconds and max_seconds > 0:
+        cmd.extend(["-t", str(max_seconds)])
+    cmd.extend([
         "-ac", "1",
         "-ar", "16000",
         "-sample_fmt", "s16",
         str(out_path),
-    ]
+    ])
     try:
         subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15)
         return str(out_path)
@@ -140,21 +164,24 @@ def get_sensevoice_model():
     global _sensevoice_model, _sensevoice_load_error
     if _sensevoice_model is not None:
         return _sensevoice_model
-    if _sensevoice_load_error is not None:
-        return None
-    try:
-        from funasr import AutoModel  # type: ignore
+    with _sensevoice_init_lock:
+        if _sensevoice_model is not None:
+            return _sensevoice_model
+        if _sensevoice_load_error is not None:
+            return None
+        try:
+            from funasr import AutoModel  # type: ignore
 
-        model_ref = str(SENSEVOICE_MODEL_DIR) if SENSEVOICE_MODEL_DIR.is_dir() else SENSEVOICE_MODEL_ID
-        device = os.environ.get("ASR_DEVICE", "cpu")
-        logger.info("Loading SenseVoice-Small from %s (device=%s) ...", model_ref, device)
-        _sensevoice_model = AutoModel(model=model_ref, trust_remote_code=False, device=device)
-        logger.info("SenseVoice-Small ready on %s", device)
-        return _sensevoice_model
-    except Exception as exc:
-        _sensevoice_load_error = str(exc)
-        logger.warning("SenseVoice-Small unavailable: %s", exc)
-        return None
+            model_ref = str(SENSEVOICE_MODEL_DIR) if SENSEVOICE_MODEL_DIR.is_dir() else SENSEVOICE_MODEL_ID
+            device = os.environ.get("ASR_DEVICE", "cpu")
+            logger.info("Loading SenseVoice-Small from %s (device=%s) ...", model_ref, device)
+            _sensevoice_model = AutoModel(model=model_ref, trust_remote_code=False, device=device)
+            logger.info("SenseVoice-Small ready on %s", device)
+            return _sensevoice_model
+        except Exception as exc:
+            _sensevoice_load_error = str(exc)
+            logger.warning("SenseVoice-Small unavailable: %s", exc)
+            return None
 
 
 def get_cosyvoice_model():
@@ -162,37 +189,40 @@ def get_cosyvoice_model():
     global _cosyvoice_model, _cosyvoice_load_error
     if _cosyvoice_model is not None:
         return _cosyvoice_model
-    if _cosyvoice_load_error is not None:
-        return None
-    if not COSYVOICE_REPO_DIR.is_dir() or not (COSYVOICE_MODEL_DIR / "cosyvoice2.yaml").is_file():
-        return None
+    with _cosyvoice_init_lock:
+        if _cosyvoice_model is not None:
+            return _cosyvoice_model
+        if _cosyvoice_load_error is not None:
+            return None
+        if not COSYVOICE_REPO_DIR.is_dir() or not (COSYVOICE_MODEL_DIR / "cosyvoice2.yaml").is_file():
+            return None
 
-    try:
-        # 注入 CosyVoice 源码与 Matcha-TTS 子模块路径
-        repo_str = str(COSYVOICE_REPO_DIR)
-        matcha_str = str(COSYVOICE_REPO_DIR / "third_party" / "Matcha-TTS")
-        for p in (repo_str, matcha_str):
-            if p not in sys.path:
-                sys.path.insert(0, p)
+        try:
+            # 注入 CosyVoice 源码与 Matcha-TTS 子模块路径
+            repo_str = str(COSYVOICE_REPO_DIR)
+            matcha_str = str(COSYVOICE_REPO_DIR / "third_party" / "Matcha-TTS")
+            for p in (repo_str, matcha_str):
+                if p not in sys.path:
+                    sys.path.insert(0, p)
 
-        import torch  # type: ignore
-        from cosyvoice.cli.cosyvoice import CosyVoice2  # type: ignore
+            import torch  # type: ignore
+            from cosyvoice.cli.cosyvoice import CosyVoice2  # type: ignore
 
-        use_fp16 = torch.cuda.is_available()
-        logger.info("Loading CosyVoice2-0.5B from %s (fp16=%s) ...", COSYVOICE_MODEL_DIR, use_fp16)
-        _cosyvoice_model = CosyVoice2(
-            str(COSYVOICE_MODEL_DIR),
-            load_jit=False,
-            load_trt=False,
-            load_vllm=False,
-            fp16=use_fp16,
-        )
-        logger.info("CosyVoice2-0.5B loaded successfully (sample_rate=%d)", _cosyvoice_model.sample_rate)
-        return _cosyvoice_model
-    except Exception as exc:
-        _cosyvoice_load_error = str(exc)
-        logger.exception("CosyVoice2-0.5B failed to load: %s", exc)
-        return None
+            use_fp16 = torch.cuda.is_available()
+            logger.info("Loading CosyVoice2-0.5B from %s (fp16=%s) ...", COSYVOICE_MODEL_DIR, use_fp16)
+            _cosyvoice_model = CosyVoice2(
+                str(COSYVOICE_MODEL_DIR),
+                load_jit=False,
+                load_trt=False,
+                load_vllm=False,
+                fp16=use_fp16,
+            )
+            logger.info("CosyVoice2-0.5B loaded successfully (sample_rate=%d)", _cosyvoice_model.sample_rate)
+            return _cosyvoice_model
+        except Exception as exc:
+            _cosyvoice_load_error = str(exc)
+            logger.exception("CosyVoice2-0.5B failed to load: %s", exc)
+            return None
 
 
 def build_cosyvoice_instruct(emotion: str, tone: str) -> str:
@@ -227,9 +257,9 @@ def run_cosyvoice_sync(text: str, reference_audio_path: str, emotion: str, tone:
     if model is None:
         raise RuntimeError("CosyVoice2 model not available")
 
-    # 浏览器录制的 webm 等格式统一转成 16kHz 单声道 wav 并缓存
+    # 浏览器录制的 webm 等格式统一转成 16kHz 单声道 wav 并缓存（参考干声自动裁剪至 15 秒内，兼顾音质与速度）
     safe_key = re.sub(r"[^a-zA-Z0-9_-]", "_", Path(reference_audio_path).stem)
-    prompt_wav = ensure_16k_mono_wav(reference_audio_path, cache_key=f"ref_{safe_key}")
+    prompt_wav = ensure_16k_mono_wav(reference_audio_path, cache_key=f"ref_{safe_key}", max_seconds=15)
     instruct = build_cosyvoice_instruct(emotion, tone)
     clamped_speed = max(0.7, min(1.5, float(speed or 1.0)))
 

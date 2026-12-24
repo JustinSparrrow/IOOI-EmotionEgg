@@ -23,7 +23,7 @@ public record SpeechProperties(
             baseUrl = "http://127.0.0.1:18090";
         }
         if (timeoutSeconds <= 0) {
-            timeoutSeconds = 20;
+            timeoutSeconds = 60;
         }
     }
 }

@@ -87,7 +87,7 @@ app:
     # http: 对接本地 Python 语音微服务（scripts/voice_service/server.py）；stub: 关闭外部语音服务
     provider: ${SPEECH_PROVIDER:http}
     base-url: ${SPEECH_BASE_URL:http://127.0.0.1:18090}
-    timeout-seconds: ${SPEECH_TIMEOUT_SECONDS:20}
+    timeout-seconds: ${SPEECH_TIMEOUT_SECONDS:60}
 
 # Spring Boot Actuator：仅暴露基础健康与元信息端点
 management:

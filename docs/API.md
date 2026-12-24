@@ -163,12 +163,94 @@
 - **`PUT /api/agent/memory-preference`** — 开启/暂停自动记忆与对话记忆注入（`{ "paused": true }`）→ `204 No Content`
 
 ### 3.3 多小人 SSE 接力讨论与全链路语音交互（Stage 3/4）
+
+#### 核心协作时序图（语音/文本 → 长期记忆语义唤醒 → 多小人接力 + 防复读 → Barge-In 打断 → 异步提炼）
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant Edge as 树莓派 / 网页剧场
+    participant Sec as Spring Security<br/>(ROLE_DEVICE)
+    participant Disc as DiscussionService<br/>(多小人编排引擎)
+    participant Mem as AgentMemoryService<br/>(pgvector HNSW)
+    participant Py as Python AI 微服务<br/>(:18090)
+    participant LLM as DeepSeek LLM<br/>(JSON_OBJECT Mode)
+    participant Ext as MemoryExtractionService<br/>(后台守护线程)
+
+    Edge->>Sec: POST /api/agent/voice/stream (Bearer egg_... + 短录音)
+    Sec->>Disc: 校验设备凭证通过 (ROLE_DEVICE)
+    Disc->>Py: POST /asr (X-Trace-Id)
+    Py-->>Disc: SenseVoice-Small (CPU): 文本 + 7类声学情绪
+    Disc-->>Edge: SSE event: asr_result
+
+    Disc->>Disc: 幂等落库情绪事件 + 抢占新 Epoch (中止旧流)
+    Disc-->>Edge: SSE event: session_started (epoch, planned_speakers)
+
+    Disc->>Mem: recallForDialogue(userId, userText, topK=5)
+    Mem->>Py: POST /embed (mode=query, bge-small-zh-v1.5 CPU)
+    Py-->>Mem: 512维归一化向量 (~20ms)
+    Mem-->>Disc: pgvector 余弦 Top-K + 近期兜底记忆
+    Disc-->>Edge: SSE event: memories_recalled
+
+    loop 逐位小人接力 (1..max_speakers，默认 2~3 位)
+        Disc->>Disc: 检查 Epoch 是否被用户新插话抢占 (Barge-In)
+        Disc->>LLM: 拼装共享底座 + 专属人设 + 记忆 + 前序台词 (+ 可选只读工具)
+        LLM-->>Disc: 结构化 JSON {reply, persona, tone, asset_id}
+        opt 第 2/3 棒命中 2-gram 防复读硬锁
+            Disc->>LLM: 升温 + 强对比纠偏重生成 1 次
+            LLM-->>Disc: 差异化视角台词
+        end
+        Disc-->>Edge: SSE event: speaker_turn (台词/灯色/白名单动画)
+        Disc->>Py: POST /tts (CosyVoice2 .spk.pt 缓存 + 动态情绪指令)
+        Py-->>Disc: WAV 音频 (异常自动兜底 Edge-TTS)
+        Disc-->>Edge: SSE event: speaker_audio (Base64 音频)
+    end
+
+    alt 中途被用户新插话抢占 (更高 Epoch)
+        Disc-->>Edge: SSE event: discussion_interrupted (仅落库已听到的发言)
+    else 正常说完交回话筒
+        Disc->>Disc: Fencing Token 原子提交 run / messages / tool_calls
+        Disc-->>Edge: SSE event: discussion_done (run_id, tools 审计)
+        Disc--)Ext: extractAsync(userText, emotion, reply) [异步不阻塞]
+        Ext->>LLM: 外置 memory-extractor.txt 提炼偏好/情景事实
+        Ext->>Py: POST /embed (mode=document)
+        Ext->>Mem: 余弦相似度 >= 0.86 合并刷新 / 否则新增落库
+    end
+```
+
 - **`POST /api/agent/discussions/stream`**（设备 Bearer Token，`Accept: text/event-stream`）
+  - Request DTO：`{ "session_key": "sess-1", "event_id": "disc-...", "occurred_at": "...", "text": "...", "emotion_label": "fear", "preferred_speaker": null, "max_speakers": 2, "interrupted_epoch": null, "network_state": "wifi", "enable_tts": true }`
   - 支持多情绪小人逐条接力讨论、Barge-In 抢占打断（`interrupted_epoch`）与可选逐条语音合成（`enable_tts: true`）。
   - SSE 事件流顺序：`session_started` → `memories_recalled`（命中语义记忆时）→ 多次 `speaker_turn` + `speaker_audio` → `discussion_done`（或被抢占时 `discussion_interrupted`）。
-- **`POST /api/agent/voice/stream`**（设备 Bearer Token，`multipart/form-data`，字段：`file`、`session_key`、`max_speakers`、`preferred_speaker`）
+- **`POST /api/agent/voice/stream`**（设备 Bearer Token，`multipart/form-data`，字段：`file`、`session_key`、`max_speakers`、`preferred_speaker`、`interrupted_epoch`）
   - 接收树莓派或浏览器上传短音频 → 本地 `SenseVoice-Small` 转写文字并识别 7 类声学情绪（第一时间推送 `asr_result`）→ 自动接力多小人讨论与专属音色下发。
 - **`POST /api/agent/tts`**（`ROLE_USER` 或 `ROLE_DEVICE`）— 单句语音合成试听（返回音频流及 `X-Speech-Engine` 响应头）。
+
+#### 配网双认证与幂等上报 / 异步日报 Outbox 时序图
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant App as App / 网页管理端
+    participant Pi as 树莓派硬件
+    participant API as Java 核心后端 (:18080)
+    participant PG as PostgreSQL (pgvector)
+
+    App->>API: POST /user/login (账号密码)
+    API-->>App: 200 OK { token: JWT (ROLE_USER) }
+    App->>API: POST /api/devices (Bearer JWT)
+    API->>PG: 生成随机 egg_... Token，仅存 SHA-256 摘要
+    API-->>App: 201 Created (Cache-Control: no-store) { device_id, device_token }
+    App-->>Pi: 离线配网写入 ~/.iooi_egg_state.json (chmod 0600)
+
+    Pi->>API: POST /api/emotion/upload (Bearer egg_..., event_id="evt-1")
+    API->>PG: 同事务: INSERT ON CONFLICT DO NOTHING + daily_reports version++
+    API-->>Pi: 200 OK { id: 101, duplicate: false }
+
+    Note over Pi,API: 弱网超时重传同 event_id
+    Pi->>API: POST /api/emotion/upload (event_id="evt-1", 内容相同)
+    API-->>Pi: 200 OK { id: 101, duplicate: true } (内容被篡改则返回 409 Conflict)
+```
 
 ### 3.4 角色花名册热更新与声纹库管理（用户 JWT，Stage 3）
 - **`GET /api/agent/roster`**（公开只读）— 获取当前生效角色列表（灯色、动画、温度、音色）
@@ -181,5 +263,19 @@
 
 ---
 
-## 四、暂缓/可选接口（按需后期补充）
+## 四、内部微服务契约：Java 后端 ↔ Python 本地 AI 服务（`:18090`）
+
+> 本地 Python 服务默认仅监听回环地址 `http://127.0.0.1:18090`，由 Java 后端通过 `HttpSpeechServiceGateway` 与 `HttpEmbeddingGateway` 内部调用，所有请求透传 `X-Trace-Id` 实现 `logs/iooi-app.log` 与 `logs/iooi-voice.log` 双向排障关联。
+
+| 端点 | 方法 | 用途 | 请求体 / 关键响应 |
+| :--- | :--- | :--- | :--- |
+| **`/health`** | `GET` | 探活与本地模型加载状态 | 返回 `cosyvoice_local_loaded`、`sensevoice_loaded`、`embedding_loaded`、`voice_prompts_file` |
+| **`/asr`** | `POST` | 语音转文字 + 7 类声学情绪识别 | `multipart/form-data` (`file`) → `{ "text", "emotion_label", "confidence", "engine", "trace_id" }` |
+| **`/tts`** | `POST` | 5 秒音色克隆 + 动态情绪指令合成 | JSON `{ "text", "voice_id", "speed", "pitch", "emotion", "tone", "reference_audio_path" }` → 二进制 `audio/wav` 或 `audio/mpeg` + 响应头 `X-Speech-Engine` |
+| **`/voiceprint/extract`** | `POST` | 预提取 `.spk.pt` 持久化声纹缓存 | JSON `{ "reference_audio_path" }` → `{ "voiceprint_path", "cache_status", "cost_ms", "trace_id" }` |
+| **`/embed`** | `POST` | 本地 CPU 中文文本向量化（512 维） | JSON `{ "texts": ["..."], "mode": "document" \| "query" }` → `{ "embeddings": [[...]], "dimension": 512, "model", "device", "cost_ms", "trace_id" }` |
+
+---
+
+## 五、暂缓/可选接口（按需后期补充）
 原 Go 项目中还包含社区发帖（`POST /log/community/post`、`GET /log/community/posts`）与设备 WebSocket（`GET /api/device/ws`），为了聚焦求职王牌核心（后端硬核工程 + Multi-Agent），优先把上述主链路打穿，有余力时再按需补齐。

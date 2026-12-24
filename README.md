@@ -78,7 +78,8 @@ IOOI/
 ├── docker-compose.yml                  # PostgreSQL 16 (pgvector) + Redis 7 基础设施编排
 ├── .env.example                        # 环境变量配置模板（复制为 .env 后填写密钥）
 ├── docs/                               # 企业级项目文档体系
-│   ├── ARCHITECTURE.md                 # 双服务模块全景、Multi-Agent 编排机制与 ADR 架构决策
+│   ├── ARCHITECTURE.md                 # 双服务模块全景与 ADR 架构决策
+│   ├── MULTI_AGENT_DESIGN.md           # 《头脑特工队》Multi-Agent 多智能体编排专题设计
 │   ├── API.md                          # 全量 REST/SSE/内部微服务契约与核心链路时序图
 │   └── DATABASE.md                     # 表结构、约束、索引与 Flyway V1~V4 演进设计
 ├── src/main/
@@ -218,7 +219,8 @@ $env:JAVA_HOME="C:\Users\moqi\.jdks\corretto-17.0.13"
 
 ## 8. 详细文档索引
 
-- 🏛️ **系统架构与决策文档（推荐必读）**：[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)（Java 六大业务域 + `agent` 子模块全景、多小人协作状态机、Python 6GB 显存治理、6 篇核心 ADR）
+- 🤖 **Multi-Agent 多智能体专题设计（核心特色）**：[docs/MULTI_AGENT_DESIGN.md](docs/MULTI_AGENT_DESIGN.md)（Orchestrator-Workers 范式、五维隔离、防复读硬锁、Barge-In 防记忆污染、Tool Scoping 读写分工）
+- 🏛️ **系统架构与决策文档**：[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)（Java 六大业务域 + `agent` 子模块全景、Python 6GB 显存治理、6 篇核心 ADR）
 - 📘 **全量接口契约与时序图**：[docs/API.md](docs/API.md)（双认证规范、多小人 SSE/Barge-In/记忆全链路时序图、Stage 1~4 REST 与内部 Python `/asr /tts /embed` 契约）
 - 🗄️ **数据库与索引设计文档**：[docs/DATABASE.md](docs/DATABASE.md)（10 张核心表、唯一/部分/HNSW 向量索引与 Flyway V1~V4 演进）
 - 🎙️ **本地 Python AI 语音与向量服务部署手册**：[scripts/voice_service/README.md](scripts/voice_service/README.md)

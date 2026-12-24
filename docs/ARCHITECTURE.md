@@ -133,6 +133,8 @@ flowchart TB
 
 ## 三、Multi-Agent《头脑特工队》多小人协作编排机制
 
+> 📘 完整专题拆解（含为何非单次 Prompt 扮演、双层前后台 Agent 拓扑与工具分工工程规范）详见 [docs/MULTI_AGENT_DESIGN.md](MULTI_AGENT_DESIGN.md)。
+
 多智能体系统最容易踩三个坑：**无意义复读（左脚踩右脚）、多轮延迟卡顿、用户插话后记忆错乱**。`DiscussionService` 通过以下四重机制解决：
 
 ```mermaid

@@ -10,10 +10,11 @@ IOOI 情绪蛋采用 **Java 核心业务编排 + Python 本地 AI 推理微服�
 
 ```mermaid
 flowchart TB
-    subgraph EdgeLayer["1. 边缘硬件与交互层"]
+    subgraph EdgeLayer["1. 边缘硬件与前端交互层"]
         PI["树莓派客户端 egg_client.py<br/>hardware_hal.py (LED/LCD/Mic/Spk)"]
-        UI_PLAY["剧场页 agent-playground.html<br/>SSE 讨论流 + 音频队列 + 记忆面板"]
-        UI_ADMIN["创作台 agent-admin.html<br/>角色工坊 / 声纹实验室 / 剧场规则"]
+        FE["独立业务 Web 前端 (emotional_egg)<br/>Tailwind CSS 4: 登录/趋势看板/个人中心"]
+        UI_PLAY["内置剧场页 agent-playground.html<br/>SSE 讨论流 + 音频队列 + 记忆面板"]
+        UI_ADMIN["内置创作台 agent-admin.html<br/>角色工坊 / 声纹实验室 / 剧场规则"]
     end
 
     subgraph JavaCore["2. Java Spring Boot 4.2.1 业务核心 (:18080)"]
@@ -49,6 +50,7 @@ flowchart TB
     end
 
     PI --> COMMON
+    FE --> COMMON
     UI_PLAY --> COMMON
     UI_ADMIN --> COMMON
 
@@ -164,6 +166,15 @@ stateDiagram-v2
 1. **Prompt 前缀缓存友好**：`buildRoleSystemPrompt` 刻意把全体小人共享的固定底座规则（`base-rules.txt`）放在最前面，再拼装角色人设、接力指令与召回记忆，最大化命中 DeepSeek 自动 Prompt Prefix Cache 降低首字延迟与费用。
 2. **只读工具按需挂载**：仅当用户话语触发历史关键词（`最近/这周/上次/记得/历史/趋势...`）时才向第 1 位主责小人挂载 `AgentReadOnlyTools`，日常闲聊零工具 Token 开销。
 3. **Barge-In 防记忆污染**：当第 1 位小人刚说完、第 2 位还在生成时用户插话打断，新请求推进 `epoch`。旧流在生成完毕写入前二次校验 `epochRegistry.isCurrent(...)`，立即丢弃未说出口的台词，仅把用户**确实已听到**的部分追加`（讨论被用户插话继续）`存入对话历史，保证下一轮话题无缝衔接。
+
+### 3.1 为何是真正的 Multi-Agent 编排而非“单次 Prompt 角色扮演”？
+
+本系统遵循工程界高可控性的 **Orchestrator-Workers（有界编排器 + 多角色执行体）** 范式，与“单次调大模型一口气演完 3 个角色剧本”存在本质差异：
+1. **多次独立 Agent 推理循环**：每轮按 `lineup` 依次执行 N 次独立调用，后一位 Agent 把前一位真实吐出的台词作为最新环境观测输入，实现真正的“听完接话 / 温和反驳”；
+2. **五维运行态隔离**：每个角色不仅人设独立，还各自拥有独立采样温度（如怕怕 `0.45` 严谨 vs 乐乐 `0.85` 活泼）、差异化工具挂载权限（仅主责 Agent 按需挂载只读历史工具，防止多 Agent 重复查库）、以及独立的物理执行器绑定（LED 颜色 + 白名单动画 + 专属 `.spk.pt` 声纹）；
+3. **显式协调与可中断性**：协调器在 Agent 之间插入确定性 2-gram 防复读硬锁与 Barge-In Epoch 取消边界——单次剧本生成无法中途打断，而分步接力可在第 1 棒说完后即时中止剩余 Agent，做到零 Token 浪费；
+4. **前后台职责解耦**：前台情绪小人专注低延迟口语陪伴，后台独立的 `MemoryExtractionService` Agent 以独立 Prompt 模板和低温（`0.2`）异步执行结构化事实提炼与语义去重；
+5. **平滑演进能力**：架构上已为异构模型路由（按角色配置不同 `model`）与角色专属工具分工预留扩展点。
 
 ---
 

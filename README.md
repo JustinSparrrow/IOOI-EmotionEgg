@@ -15,9 +15,10 @@
 
 ```mermaid
 flowchart LR
-    subgraph Edge["边缘终端 / 网页端"]
+    subgraph Edge["边缘终端 / 前端交互层"]
         PI["树莓派客户端<br/>scripts/pi_simulator/egg_client.py<br/>HAL: LED / LCD / Mic / Speaker"]
-        WEB["网页剧场与创作台<br/>agent-playground.html<br/>agent-admin.html"]
+        FE["独立业务前端 (队友仓库 emotional_egg)<br/>Tailwind CSS 4 多页应用<br/>登录 / 情绪趋势看板 / 个人资料"]
+        WEB["内置 AI 调试控制台 (:18080)<br/>agent-playground.html (剧场/记忆)<br/>agent-admin.html (角色/声纹库)"]
     end
 
     subgraph Backend["Spring Boot 4.2.1 核心业务后端 (:18080)"]
@@ -39,6 +40,7 @@ flowchart LR
     end
 
     PI -->|"Bearer egg_... / SSE"| SEC
+    FE -->|"JWT / CORS"| SEC
     WEB -->|"JWT / Bearer egg_..."| SEC
     SEC --> COUNCIL
     SEC --> MEM
@@ -156,9 +158,10 @@ python server.py            # 默认监听 http://127.0.0.1:18090，日志输出
 ```
 启动后会自动执行 Flyway `V1 ~ V4` 数据库迁移，日志输出到 `logs/iooi-app.log`（与 `logs/iooi-voice.log` 通过 `X-Trace-Id` 双向关联）。
 
-### 4.6 第五步：体验入口
-- **多小人圆桌剧场 & 长期记忆面板**：`http://127.0.0.1:18080/agent-playground.html`
-- **角色工坊 & 声纹实验室创作台**：`http://127.0.0.1:18080/agent-admin.html`
+### 4.6 第五步：体验与联调入口
+- **内置多小人圆桌剧场 & 长期记忆面板**：`http://127.0.0.1:18080/agent-playground.html`
+- **内置角色工坊 & 声纹实验室创作台**：`http://127.0.0.1:18080/agent-admin.html`
+- **独立业务 Web 前端对接**：原赛题独立前端仓库（`emotional_egg`，基于 Tailwind CSS 4，含 `index / login / register / dashboard / profile / profile-edit` 等页面）由前端队友独立维护；本后端已通过 `SecurityConfig` 放行 `localhost:*` / `127.0.0.1:*` CORS，并将原有用户登录、资料与情绪趋势接口全部按 [docs/API.md](docs/API.md) 兼容迁移，直接指向 `http://127.0.0.1:18080` 即可联调。
 - **健康检查**：`http://127.0.0.1:18080/healthz`
 
 ---

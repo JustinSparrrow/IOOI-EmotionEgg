@@ -9,6 +9,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.iooi.agent.council.AgentRosterLoader;
 import com.iooi.agent.dto.VoiceProfileDtos.VoiceProfileResponse;
 import com.iooi.agent.service.VoiceProfileService;
 import com.iooi.common.security.JwtService;
@@ -45,6 +46,9 @@ class VoiceProfileControllerTest {
     @MockitoBean
     private VoiceProfileService voiceProfileService;
 
+    @MockitoBean
+    private AgentRosterLoader agentRosterLoader;
+
     @Test
     void enforcesUserAuthAndHandlesVoiceProfileCrud() throws Exception {
         // 1. 未认证返回 401
@@ -55,7 +59,7 @@ class VoiceProfileControllerTest {
         OffsetDateTime now = OffsetDateTime.now();
         VoiceProfileResponse sample = new VoiceProfileResponse(
                 1L, "我的原声", "本人声音", "data/voice_library/user_7/vp_1.webm",
-                true, "ready", now, now
+                "vp_1.webm.spk.pt", true, "ready", now, now
         );
 
         // 2. 列表查询

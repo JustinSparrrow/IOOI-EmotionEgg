@@ -1,5 +1,9 @@
 package com.iooi.agent.controller;
 
+import com.iooi.agent.council.AgentPersonaProfile;
+import com.iooi.agent.council.AgentPersonaProfile.VoiceProfile;
+import com.iooi.agent.council.AgentRosterLoader;
+import com.iooi.agent.dto.VoiceProfileDtos.CreateFromRoleRequest;
 import com.iooi.agent.dto.VoiceProfileDtos.UpdateVoiceProfileRequest;
 import com.iooi.agent.dto.VoiceProfileDtos.VoiceProfileResponse;
 import com.iooi.agent.service.VoiceProfileService;
@@ -36,9 +40,11 @@ import org.springframework.web.multipart.MultipartFile;
 public class VoiceProfileController {
 
     private final VoiceProfileService voiceProfileService;
+    private final AgentRosterLoader rosterLoader;
 
-    public VoiceProfileController(VoiceProfileService voiceProfileService) {
+    public VoiceProfileController(VoiceProfileService voiceProfileService, AgentRosterLoader rosterLoader) {
         this.voiceProfileService = voiceProfileService;
+        this.rosterLoader = rosterLoader;
     }
 
     /**
@@ -74,6 +80,35 @@ public class VoiceProfileController {
         } catch (IOException ex) {
             throw ApiException.badRequest("读取音频失败: " + ex.getMessage());
         }
+    }
+
+    /**
+     * 将指定角色已上传/调试好的参考干声一键提取声纹向量并存入声纹库，同时将该角色绑定到新声纹条目。
+     */
+    @PostMapping("/from-role/{roleId}")
+    public ResponseEntity<VoiceProfileResponse> createFromRole(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @PathVariable("roleId") String roleId,
+            @Valid @RequestBody CreateFromRoleRequest req
+    ) {
+        AgentPersonaProfile role = rosterLoader.findById(roleId)
+                .orElseThrow(() -> ApiException.notFound("角色不存在: " + roleId));
+        Path sourceAudio = rosterLoader.resolveVoiceSamplePath(roleId)
+                .orElseThrow(() -> ApiException.badRequest("该角色尚未绑定参考干声，无法提取声纹入库"));
+
+        VoiceProfileResponse created = voiceProfileService.createFromExistingAudio(
+                requireUserId(principal), req.name(), req.description(), sourceAudio
+        );
+        // 自动将该角色指向声纹库中的新条目，避免后续变成孤立样本
+        VoiceProfile v = role.voice();
+        AgentPersonaProfile rebound = new AgentPersonaProfile(
+                role.id(), role.name(), role.aliases(), role.personaPrompt(), role.temperature(),
+                role.ledColor(), role.defaultAsset(), role.tone(),
+                new VoiceProfile(v.voiceId(), v.speed(), v.pitch(), created.audioPath()),
+                role.primaryEmotions(), role.followupIds()
+        );
+        rosterLoader.upsertRole(rebound, false);
+        return ResponseEntity.status(HttpStatus.CREATED).body(created);
     }
 
     /**

@@ -115,6 +115,26 @@ public class VoiceProfileService {
     }
 
     /**
+     * 从磁盘已有音频文件（如某角色此前独立上传的干声）拷贝入声纹库并立刻预提取 `.spk.pt` 声纹向量。
+     */
+    public VoiceProfileResponse createFromExistingAudio(
+            Long userId,
+            String rawName,
+            String rawDescription,
+            Path sourceAudioPath
+    ) {
+        if (sourceAudioPath == null || !Files.isRegularFile(sourceAudioPath)) {
+            throw ApiException.notFound("源参考音频不存在，请先上传或录制 5 秒干声");
+        }
+        try {
+            byte[] bytes = Files.readAllBytes(sourceAudioPath);
+            return create(userId, rawName, rawDescription, sourceAudioPath.getFileName().toString(), bytes);
+        } catch (IOException ex) {
+            throw ApiException.badRequest("读取源参考音频失败: " + ex.getMessage());
+        }
+    }
+
+    /**
      * 对暂未提取声纹向量（pending）的记录手动重新触发预提取。
      */
     public VoiceProfileResponse reextractVoiceprint(Long userId, Long profileId) {

@@ -39,7 +39,7 @@ roles:
     default_asset: anim_hug_warm
     tone: empathetic
     voice:
-      voice_id: zh-CN-XiaohanNeural
+      voice_id: zh-TW-HsiaoChenNeural
       speed: 0.92
       pitch: "-1st"
       reference_audio: ""

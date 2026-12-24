@@ -5,10 +5,11 @@ IOOI 情绪蛋 — 本地 Python 语音微服务（SenseVoice-Small 声学情绪
 默认监听：http://127.0.0.1:18090（与 Spring Boot application.yml 的 SPEECH_BASE_URL 对齐）
 日志文件：<项目根目录>/logs/iooi-voice.log（与 Java 的 logs/iooi-app.log 同目录，通过 X-Trace-Id 逐条关联）
 
-本地模型路径（均可通过环境变量覆盖）：
-- COSYVOICE_REPO_DIR   默认 F:/iooi_local_models/CosyVoice
-- COSYVOICE_MODEL_DIR  默认 F:/iooi_local_models/CosyVoice2-0.5B
-- SENSEVOICE_MODEL_DIR 默认 F:/iooi_local_models/SenseVoiceSmall
+本地模型路径（默认相对项目根 <IOOI>/models/，均可通过 .env 或环境变量覆盖，零盘符硬编码）：
+- IOOI_MODELS_DIR      默认 <项目根目录>/models
+- COSYVOICE_REPO_DIR   默认 <IOOI_MODELS_DIR>/CosyVoice
+- COSYVOICE_MODEL_DIR  默认 <IOOI_MODELS_DIR>/CosyVoice2-0.5B
+- SENSEVOICE_MODEL_DIR 默认 <IOOI_MODELS_DIR>/SenseVoiceSmall
 
 显存与并发保护策略（面向 RTX 3060 6GB 笔记本）：
 1. SenseVoice-Small 默认跑 CPU（~70ms，占 0 显存），把 6GB 显存全留给 CosyVoice 2-0.5B (FP16)；
@@ -81,9 +82,39 @@ async def lifespan(_app: FastAPI):
 app = FastAPI(title="IOOI EmotionEgg Voice Service", version="2.1.0", lifespan=lifespan)
 
 # ---------------------------------------------------------------------------
-# 模型路径与开关配置
+# 模型路径与开关配置（自动兼容读取根目录 .env，默认使用相对路径 <项目根>/models）
 # ---------------------------------------------------------------------------
-MODELS_ROOT = Path(os.environ.get("IOOI_MODELS_DIR", "F:/iooi_local_models"))
+def _load_root_dotenv():
+    """轻量读取项目根 .env 中尚未在系统环境变量里定义的配置项（不引入额外依赖）。"""
+    env_file = PROJECT_ROOT / ".env"
+    if not env_file.is_file():
+        return
+    try:
+        for raw_line in env_file.read_text(encoding="utf-8").splitlines():
+            line = raw_line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            k, v = line.split("=", 1)
+            k = k.strip()
+            v = v.strip().strip('"').strip("'")
+            if k and k not in os.environ:
+                os.environ[k] = v
+    except OSError:
+        pass
+
+
+_load_root_dotenv()
+
+
+def _resolve_models_root() -> Path:
+    raw = os.environ.get("IOOI_MODELS_DIR", "").strip()
+    if not raw:
+        return (PROJECT_ROOT / "models").resolve()
+    p = Path(raw)
+    return p if p.is_absolute() else (PROJECT_ROOT / p).resolve()
+
+
+MODELS_ROOT = _resolve_models_root()
 COSYVOICE_REPO_DIR = Path(os.environ.get("COSYVOICE_REPO_DIR", str(MODELS_ROOT / "CosyVoice")))
 COSYVOICE_MODEL_DIR = Path(os.environ.get("COSYVOICE_MODEL_DIR", str(MODELS_ROOT / "CosyVoice2-0.5B")))
 SENSEVOICE_MODEL_DIR = Path(os.environ.get("SENSEVOICE_MODEL_DIR", str(MODELS_ROOT / "SenseVoiceSmall")))

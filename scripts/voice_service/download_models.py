@@ -1,21 +1,45 @@
 #!/usr/bin/env python3
 """
-一键从阿里魔搭社区（ModelScope）下载本地语音模型权重到 F:/iooi_local_models/
-（可通过环境变量 IOOI_MODELS_DIR 修改存放目录）。
+一键将本地语音模型与 CosyVoice 推理代码拉取到项目内的 models/ 目录（无任何盘符硬编码）。
+可通过环境变量或根目录 .env 中的 IOOI_MODELS_DIR 自定义存放目录。
 
 下载清单：
-1. iic/SenseVoiceSmall   (~900 MB)  — 本地语音转文字 + 7类声学情绪识别
-2. iic/CosyVoice2-0.5B   (~3.5 GB)  — 本地 5 秒零样本音色克隆 + 自然语言情绪指令合成
+1. CosyVoice 官方推理代码 + Matcha-TTS 子模块 -> models/CosyVoice
+2. iic/SenseVoiceSmall   (~0.9 GB) -> models/SenseVoiceSmall（本地 ASR + 7类声学情绪识别）
+3. iic/CosyVoice2-0.5B   (~5.2 GB) -> models/CosyVoice2-0.5B（本地 5 秒零样本克隆 + 情绪指令控制）
 """
 
 import os
 from pathlib import Path
+import subprocess
 from modelscope import snapshot_download
+
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+
+
+def resolve_models_root() -> Path:
+    raw = os.environ.get("IOOI_MODELS_DIR", "").strip()
+    if not raw:
+        return (PROJECT_ROOT / "models").resolve()
+    p = Path(raw)
+    return p if p.is_absolute() else (PROJECT_ROOT / p).resolve()
 
 
 def main():
-    models_root = Path(os.environ.get("IOOI_MODELS_DIR", "F:/iooi_local_models"))
+    models_root = resolve_models_root()
     models_root.mkdir(parents=True, exist_ok=True)
+
+    cosy_repo = models_root / "CosyVoice"
+    if not cosy_repo.is_dir():
+        print(f"\n>>> Cloning CosyVoice repository -> {cosy_repo} ...")
+        subprocess.run(
+            [
+                "git", "clone", "--depth=1", "--recursive",
+                "https://github.com/FunAudioLLM/CosyVoice.git",
+                str(cosy_repo),
+            ],
+            check=True,
+        )
 
     targets = [
         ("iic/SenseVoiceSmall", models_root / "SenseVoiceSmall"),

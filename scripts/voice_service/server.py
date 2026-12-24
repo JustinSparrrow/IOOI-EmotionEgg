@@ -1,19 +1,22 @@
 #!/usr/bin/env python3
 """
-IOOI 情绪蛋 — 本地 Python 语音微服务（ASR 声学情绪识别 + 多音色/5秒克隆 TTS）
+IOOI 情绪蛋 — 本地 Python 语音微服务（SenseVoice-Small 声学情绪+ASR + CosyVoice 2 5秒情绪音色克隆 + Edge-TTS 兜底）
 
 默认监听：http://127.0.0.1:18090（与 Spring Boot application.yml 的 SPEECH_BASE_URL 对齐）
 日志文件：<项目根目录>/logs/iooi-voice.log（与 Java 的 logs/iooi-app.log 同目录，通过 X-Trace-Id 逐条关联）
 
-设计亮点：
-1. 开箱即用（零显卡）：内置免费高质量 edge-tts，5 个头脑特工队小人立刻拥有各自独立音色、语速与音调；
-   若某个音色 ID 不在免费 Edge-TTS 列表里，会自动降级到默认音色 zh-CN-XiaoxiaoNeural 而不会直接 500 崩溃；
-2. 零样本 5 秒音色克隆插槽：在管理界面为某角色上传 5~15 秒参考干声后，若配置了本地
-   COSYVOICE_API_URL（对接 CosyVoice 2 / Fish-Speech / GPT-SoVITS），会自动切走克隆合成；
-3. 语音转文字 + 声学情绪合一：若本机安装了 FunASR + SenseVoiceSmall，一次推理 ~50ms 同时输出
-   中文文字与 7 类声学情绪标签，直接喂给 Java 后端。
+本地模型路径（均可通过环境变量覆盖）：
+- COSYVOICE_REPO_DIR   默认 F:/iooi_local_models/CosyVoice
+- COSYVOICE_MODEL_DIR  默认 F:/iooi_local_models/CosyVoice2-0.5B
+- SENSEVOICE_MODEL_DIR 默认 F:/iooi_local_models/SenseVoiceSmall
+
+显存与并发保护策略（面向 RTX 3060 6GB 笔记本）：
+1. SenseVoice-Small 默认跑 CPU（~70ms，占 0 显存），把 6GB 显存全留给 CosyVoice 2-0.5B (FP16)；
+2. CosyVoice 2 全局单例只加载一份权重，配合 asyncio.Semaphore(1) 串行排单推理，多 Agent / 多用户并发绝不 OOM；
+3. 若尚未下载本地权重或某角色未上传 5 秒参考干声，自动温和降级到免费 edge-tts，零中断运行。
 """
 
+import asyncio
 import io
 import json
 import logging
@@ -21,6 +24,8 @@ from logging.handlers import RotatingFileHandler
 import os
 from pathlib import Path
 import re
+import subprocess
+import sys
 import tempfile
 import time
 from typing import Optional
@@ -55,16 +60,31 @@ if not logger.handlers:
     logger.addHandler(file_handler)
     logger.addHandler(console_handler)
 
-app = FastAPI(title="IOOI EmotionEgg Voice Service", version="1.1.0")
+app = FastAPI(title="IOOI EmotionEgg Voice Service", version="2.0.0")
 
-# 可选：本地 5 秒零样本音色克隆推理服务地址（例如 CosyVoice 2 / Fish-Speech HTTP 端口）
-COSYVOICE_API_URL = os.environ.get("COSYVOICE_API_URL", "").strip().rstrip("/")
+# ---------------------------------------------------------------------------
+# 模型路径与开关配置
+# ---------------------------------------------------------------------------
+MODELS_ROOT = Path(os.environ.get("IOOI_MODELS_DIR", "F:/iooi_local_models"))
+COSYVOICE_REPO_DIR = Path(os.environ.get("COSYVOICE_REPO_DIR", str(MODELS_ROOT / "CosyVoice")))
+COSYVOICE_MODEL_DIR = Path(os.environ.get("COSYVOICE_MODEL_DIR", str(MODELS_ROOT / "CosyVoice2-0.5B")))
+SENSEVOICE_MODEL_DIR = Path(os.environ.get("SENSEVOICE_MODEL_DIR", str(MODELS_ROOT / "SenseVoiceSmall")))
 SENSEVOICE_MODEL_ID = os.environ.get("SENSEVOICE_MODEL_ID", "iic/SenseVoiceSmall")
+
+# 兼容远程外部克隆端点（如果把 CosyVoice 单独部署到另一台 GPU 服务器时可配此项）
+COSYVOICE_API_URL = os.environ.get("COSYVOICE_API_URL", "").strip().rstrip("/")
 DEFAULT_FALLBACK_VOICE = "zh-CN-XiaoxiaoNeural"
 
-# 懒加载 SenseVoice 模型（避免未安装 funasr 时影响纯 TTS 零显卡启动）
+# 全局单例模型与单卡 GPU 串行信号量（防止多 Agent / 多用户并发 OOM 爆显存）
 _sensevoice_model = None
 _sensevoice_load_error: Optional[str] = None
+_cosyvoice_model = None
+_cosyvoice_load_error: Optional[str] = None
+_gpu_semaphore = asyncio.Semaphore(1)
+
+# 转换后的 16kHz 单声道参考音频缓存（避免每次说话重复转码）
+_WAV_CACHE_DIR = Path(tempfile.gettempdir()) / "iooi_voice_wav_cache"
+_WAV_CACHE_DIR.mkdir(parents=True, exist_ok=True)
 
 
 def resolve_trace_id(request: Request) -> str:
@@ -73,7 +93,50 @@ def resolve_trace_id(request: Request) -> str:
     return incoming if incoming else f"py-{uuid.uuid4().hex[:8]}"
 
 
+def resolve_ffmpeg_exe() -> Optional[str]:
+    """优先使用 imageio-ffmpeg 内置静态二进制，回退系统 PATH 中的 ffmpeg。"""
+    try:
+        import imageio_ffmpeg  # type: ignore
+
+        return imageio_ffmpeg.get_ffmpeg_exe()
+    except Exception:
+        return "ffmpeg"
+
+
+def ensure_16k_mono_wav(src_path: str, cache_key: Optional[str] = None) -> str:
+    """
+    将任意浏览器/硬件音频（webm/opus/mp3/m4a/高采样率 wav）转为 16kHz 单声道 PCM WAV。
+    若提供 cache_key 且源文件未修改，直接复用缓存文件。
+    """
+    src = Path(src_path)
+    if cache_key:
+        mtime_tag = int(src.stat().st_mtime) if src.exists() else 0
+        out_path = _WAV_CACHE_DIR / f"{cache_key}_{mtime_tag}.wav"
+        if out_path.is_file() and out_path.stat().st_size > 100:
+            return str(out_path)
+    else:
+        out_path = _WAV_CACHE_DIR / f"tmp_{uuid.uuid4().hex[:10]}.wav"
+
+    ffmpeg_exe = resolve_ffmpeg_exe()
+    cmd = [
+        ffmpeg_exe or "ffmpeg",
+        "-y",
+        "-i", str(src),
+        "-ac", "1",
+        "-ar", "16000",
+        "-sample_fmt", "s16",
+        str(out_path),
+    ]
+    try:
+        subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15)
+        return str(out_path)
+    except Exception as exc:
+        logger.warning("ffmpeg convert failed for %s (%s), using original path", src, exc)
+        return str(src)
+
+
 def get_sensevoice_model():
+    """懒加载本地 SenseVoice-Small（默认跑 CPU，0 显存占用，兼顾转写与 7 类声学情绪识别）。"""
     global _sensevoice_model, _sensevoice_load_error
     if _sensevoice_model is not None:
         return _sensevoice_model
@@ -82,15 +145,112 @@ def get_sensevoice_model():
     try:
         from funasr import AutoModel  # type: ignore
 
+        model_ref = str(SENSEVOICE_MODEL_DIR) if SENSEVOICE_MODEL_DIR.is_dir() else SENSEVOICE_MODEL_ID
         device = os.environ.get("ASR_DEVICE", "cpu")
-        logger.info("Loading SenseVoice model=%s device=%s ...", SENSEVOICE_MODEL_ID, device)
-        _sensevoice_model = AutoModel(model=SENSEVOICE_MODEL_ID, trust_remote_code=False, device=device)
-        logger.info("SenseVoice model loaded successfully")
+        logger.info("Loading SenseVoice-Small from %s (device=%s) ...", model_ref, device)
+        _sensevoice_model = AutoModel(model=model_ref, trust_remote_code=False, device=device)
+        logger.info("SenseVoice-Small ready on %s", device)
         return _sensevoice_model
     except Exception as exc:
         _sensevoice_load_error = str(exc)
-        logger.warning("SenseVoice unavailable: %s", exc)
+        logger.warning("SenseVoice-Small unavailable: %s", exc)
         return None
+
+
+def get_cosyvoice_model():
+    """懒加载本地 CosyVoice 2-0.5B（全局单例 FP16，独占 GPU，避免重复加载炸显存）。"""
+    global _cosyvoice_model, _cosyvoice_load_error
+    if _cosyvoice_model is not None:
+        return _cosyvoice_model
+    if _cosyvoice_load_error is not None:
+        return None
+    if not COSYVOICE_REPO_DIR.is_dir() or not (COSYVOICE_MODEL_DIR / "cosyvoice2.yaml").is_file():
+        return None
+
+    try:
+        # 注入 CosyVoice 源码与 Matcha-TTS 子模块路径
+        repo_str = str(COSYVOICE_REPO_DIR)
+        matcha_str = str(COSYVOICE_REPO_DIR / "third_party" / "Matcha-TTS")
+        for p in (repo_str, matcha_str):
+            if p not in sys.path:
+                sys.path.insert(0, p)
+
+        import torch  # type: ignore
+        from cosyvoice.cli.cosyvoice import CosyVoice2  # type: ignore
+
+        use_fp16 = torch.cuda.is_available()
+        logger.info("Loading CosyVoice2-0.5B from %s (fp16=%s) ...", COSYVOICE_MODEL_DIR, use_fp16)
+        _cosyvoice_model = CosyVoice2(
+            str(COSYVOICE_MODEL_DIR),
+            load_jit=False,
+            load_trt=False,
+            load_vllm=False,
+            fp16=use_fp16,
+        )
+        logger.info("CosyVoice2-0.5B loaded successfully (sample_rate=%d)", _cosyvoice_model.sample_rate)
+        return _cosyvoice_model
+    except Exception as exc:
+        _cosyvoice_load_error = str(exc)
+        logger.exception("CosyVoice2-0.5B failed to load: %s", exc)
+        return None
+
+
+def build_cosyvoice_instruct(emotion: str, tone: str) -> str:
+    """把情绪标签与角色语气映射为 CosyVoice 2 原生自然语言情绪控制指令。"""
+    tone_map = {
+        "energetic": "用开心充满活力、语调上扬的语气说",
+        "empathetic": "用温柔低落、细腻安慰的语气轻声说",
+        "bold": "用激动直率、充满干劲的语气说",
+        "cautious": "用略带紧张、小心翼翼的语气说",
+        "sassy": "用微微嫌弃又傲娇吐槽的语气说",
+        "warm": "用温和亲切自然的语气说",
+    }
+    emotion_map = {
+        "happy": "用开心雀跃的语气说",
+        "sad": "用温柔安慰、略带共情低落的语气说",
+        "angry": "用坚定有力、替人打抱不平的语气说",
+        "fear": "用谨慎关切的语气说",
+        "disgust": "用嫌弃吐槽的语气说",
+        "surprise": "用惊喜好奇的语气说",
+    }
+    t = (tone or "").strip().lower()
+    e = (emotion or "").strip().lower()
+    return tone_map.get(t) or emotion_map.get(e) or "用自然亲切的语气说"
+
+
+def run_cosyvoice_sync(text: str, reference_audio_path: str, emotion: str, tone: str, speed: float) -> bytes:
+    """在独立工作线程中执行 CosyVoice 2 推理并编码为 WAV 字节（避免阻塞 asyncio 主循环）。"""
+    import soundfile as sf  # type: ignore
+    import torch  # type: ignore
+
+    model = get_cosyvoice_model()
+    if model is None:
+        raise RuntimeError("CosyVoice2 model not available")
+
+    # 浏览器录制的 webm 等格式统一转成 16kHz 单声道 wav 并缓存
+    safe_key = re.sub(r"[^a-zA-Z0-9_-]", "_", Path(reference_audio_path).stem)
+    prompt_wav = ensure_16k_mono_wav(reference_audio_path, cache_key=f"ref_{safe_key}")
+    instruct = build_cosyvoice_instruct(emotion, tone)
+    clamped_speed = max(0.7, min(1.5, float(speed or 1.0)))
+
+    chunks = []
+    with torch.inference_mode():
+        for out in model.inference_instruct2(
+            tts_text=text,
+            instruct_text=instruct,
+            prompt_wav=prompt_wav,
+            stream=False,
+            speed=clamped_speed,
+        ):
+            chunks.append(out["tts_speech"].cpu())
+
+    if not chunks:
+        raise RuntimeError("CosyVoice2 generated empty audio")
+
+    waveform = torch.cat(chunks, dim=1).squeeze(0).numpy()
+    buf = io.BytesIO()
+    sf.write(buf, waveform, model.sample_rate, format="WAV", subtype="PCM_16")
+    return buf.getvalue()
 
 
 class TtsRequest(BaseModel):
@@ -165,6 +325,8 @@ async def root():
         "service": "IOOI EmotionEgg Voice Service",
         "status": "ok",
         "endpoints": ["/health", "/tts", "/asr"],
+        "cosyvoice_model_present": (COSYVOICE_MODEL_DIR / "cosyvoice2.yaml").is_file(),
+        "sensevoice_model_present": SENSEVOICE_MODEL_DIR.is_dir(),
         "log_file": str(LOG_FILE),
     }
 
@@ -174,8 +336,11 @@ async def health():
     return {
         "status": "ok",
         "tts_default": "edge-tts",
-        "voice_cloning_endpoint": COSYVOICE_API_URL or None,
-        "asr_sensevoice_ready": _sensevoice_model is not None,
+        "cosyvoice_local_present": (COSYVOICE_MODEL_DIR / "cosyvoice2.yaml").is_file(),
+        "cosyvoice_local_loaded": _cosyvoice_model is not None,
+        "cosyvoice_remote_endpoint": COSYVOICE_API_URL or None,
+        "sensevoice_local_present": SENSEVOICE_MODEL_DIR.is_dir(),
+        "sensevoice_loaded": _sensevoice_model is not None,
         "log_file": str(LOG_FILE),
     }
 
@@ -188,14 +353,39 @@ async def synthesize_tts(req: TtsRequest, request: Request):
     if not text:
         raise HTTPException(status_code=400, detail="text must not be blank")
 
+    has_ref = bool(req.reference_audio_path and Path(req.reference_audio_path).is_file())
     logger.info(
-        "[trace=%s] TTS request voice=%s speed=%.2f pitch=%s emotion=%s text_len=%d ref=%s",
-        trace_id, req.voice_id, req.speed, req.pitch, req.emotion, len(text),
-        bool(req.reference_audio_path),
+        "[trace=%s] TTS request voice=%s speed=%.2f pitch=%s emotion=%s tone=%s text_len=%d has_ref=%s",
+        trace_id, req.voice_id, req.speed, req.pitch, req.emotion, req.tone, len(text), has_ref,
     )
 
-    # 1. 若配置了本地 5 秒零样本音色克隆服务且该角色已上传参考干声，优先走克隆引擎
-    if COSYVOICE_API_URL and req.reference_audio_path and Path(req.reference_audio_path).is_file():
+    # 1. 若该角色已上传 5 秒参考干声且本机已就绪 CosyVoice2-0.5B，优先走本机 GPU 克隆 + 情绪指令合成
+    if has_ref and (COSYVOICE_MODEL_DIR / "cosyvoice2.yaml").is_file() and _cosyvoice_load_error is None:
+        try:
+            async with _gpu_semaphore:
+                audio_bytes = await asyncio.to_thread(
+                    run_cosyvoice_sync,
+                    text,
+                    req.reference_audio_path,
+                    req.emotion,
+                    req.tone,
+                    req.speed,
+                )
+            elapsed = int((time.perf_counter() - start_ms) * 1000)
+            logger.info(
+                "[trace=%s] TTS ok engine=cosyvoice2-local bytes=%d cost=%dms",
+                trace_id, len(audio_bytes), elapsed,
+            )
+            return Response(
+                content=audio_bytes,
+                media_type="audio/wav",
+                headers={"X-Speech-Engine": "cosyvoice2-local", "X-Trace-Id": trace_id},
+            )
+        except Exception as exc:
+            logger.warning("[trace=%s] Local CosyVoice2 failed, falling back: %s", trace_id, exc)
+
+    # 2. 若配置了外部远程克隆服务地址，走远程克隆转发
+    if COSYVOICE_API_URL and has_ref:
         try:
             payload = json.dumps({
                 "text": text,
@@ -215,18 +405,18 @@ async def synthesize_tts(req: TtsRequest, request: Request):
                 content_type = resp.headers.get("Content-Type", "audio/wav")
                 elapsed = int((time.perf_counter() - start_ms) * 1000)
                 logger.info(
-                    "[trace=%s] TTS ok engine=cosyvoice-clone bytes=%d cost=%dms",
+                    "[trace=%s] TTS ok engine=cosyvoice-remote bytes=%d cost=%dms",
                     trace_id, len(audio_bytes), elapsed,
                 )
                 return Response(
                     content=audio_bytes,
                     media_type=content_type,
-                    headers={"X-Speech-Engine": "cosyvoice-clone", "X-Trace-Id": trace_id},
+                    headers={"X-Speech-Engine": "cosyvoice-remote", "X-Trace-Id": trace_id},
                 )
         except Exception as exc:
-            logger.warning("[trace=%s] CosyVoice clone failed, falling back to edge-tts: %s", trace_id, exc)
+            logger.warning("[trace=%s] Remote CosyVoice failed, falling back to edge-tts: %s", trace_id, exc)
 
-    # 2. 默认使用零显卡 edge-tts 神经网络多音色合成（带无效音色自动降级兜底）
+    # 3. 兜底使用零显卡免费 edge-tts 神经网络多音色合成（带无效音色自动降级）
     try:
         import edge_tts  # noqa: F401
     except ImportError as exc:
@@ -244,7 +434,6 @@ async def synthesize_tts(req: TtsRequest, request: Request):
     try:
         audio_bytes = await synthesize_with_edge_tts(text, requested_voice, rate, pitch)
     except Exception as exc:
-        # 微软免费 Edge-TTS 不支持部分 Azure 付费音色（会报 close code 1007），自动回退到默认可用音色
         logger.warning(
             "[trace=%s] edge-tts failed for voice=%s (%s); retrying with fallback voice=%s",
             trace_id, requested_voice, exc, DEFAULT_FALLBACK_VOICE,
@@ -288,8 +477,8 @@ async def transcribe_and_emotion(request: Request, file: UploadFile = File(...))
         raise HTTPException(
             status_code=503,
             detail=(
-                "尚未安装本地 SenseVoice ASR+情绪识别模型。"
-                "如需服务端音频识别，请安装: pip install funasr torchaudio modelscope；"
+                "尚未安装本地 SenseVoice-Small 模型。"
+                "请先按 scripts/voice_service/README.md 安装依赖并下载权重；"
                 f"（当前状态: {_sensevoice_load_error or 'not loaded'}）"
             ),
         )
@@ -303,8 +492,10 @@ async def transcribe_and_emotion(request: Request, file: UploadFile = File(...))
         tmp.write(audio_bytes)
         tmp_path = tmp.name
 
+    wav_path = None
     try:
-        res = model.generate(input=tmp_path, cache={}, language="auto", use_itn=True)
+        wav_path = ensure_16k_mono_wav(tmp_path)
+        res = await asyncio.to_thread(model.generate, input=wav_path, cache={}, language="auto", use_itn=True)
         raw_text = res[0]["text"] if res and isinstance(res, list) else ""
         clean_text, emotion_label = parse_sensevoice_output(raw_text)
         elapsed = int((time.perf_counter() - start_ms) * 1000)
@@ -320,15 +511,21 @@ async def transcribe_and_emotion(request: Request, file: UploadFile = File(...))
             "trace_id": trace_id,
         }
     finally:
-        try:
-            os.remove(tmp_path)
-        except OSError:
-            pass
+        for p in (tmp_path, wav_path):
+            if p and p != tmp_path or (p == tmp_path):
+                try:
+                    if p and os.path.exists(p):
+                        os.remove(p)
+                except OSError:
+                    pass
 
 
 if __name__ == "__main__":
     import uvicorn
 
     port = int(os.environ.get("VOICE_SERVICE_PORT", "18090"))
-    logger.info("Starting IOOI Voice Service on http://127.0.0.1:%d (log=%s)", port, LOG_FILE)
+    logger.info(
+        "Starting IOOI Voice Service on http://127.0.0.1:%d (models_root=%s, log=%s)",
+        port, MODELS_ROOT, LOG_FILE,
+    )
     uvicorn.run(app, host="127.0.0.1", port=port)

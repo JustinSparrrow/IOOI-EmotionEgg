@@ -1,0 +1,31 @@
+# Full local mode dependencies (SenseVoice-Small ASR+Emotion + CosyVoice2-0.5B 5s Cloning)
+# Install PyTorch CUDA first before running: pip install -r requirements-local.txt
+fastapi==0.115.6
+uvicorn[standard]==0.30.0
+python-multipart>=0.0.9
+edge-tts>=6.1.12
+imageio-ffmpeg>=0.5.1
+conformer==0.3.2
+diffusers==0.29.0
+hydra-core==1.3.2
+HyperPyYAML==1.2.3
+inflect==7.3.1
+librosa==0.10.2
+lightning==2.2.4
+modelscope==1.20.0
+networkx==3.1
+numpy==1.26.4
+omegaconf==2.3.0
+onnx==1.16.0
+onnxruntime==1.18.0
+openai-whisper==20231117
+protobuf==4.25
+pydantic==2.7.0
+rich==13.7.1
+soundfile==0.12.1
+transformers==4.51.3
+x-transformers==2.11.24
+wetext==0.0.4
+funasr==1.2.6
+scipy>=1.11.0
+tqdm>=4.66.0

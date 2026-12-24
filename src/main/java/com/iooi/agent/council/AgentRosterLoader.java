@@ -112,8 +112,9 @@ public class AgentRosterLoader {
             throw ApiException.notFound("角色不存在: " + validated.id());
         }
 
-        // 若编辑时未传 referenceAudio，保留该角色此前上传好的 5 秒音色克隆样本路径
-        if (exists && (validated.voice().referenceAudio() == null || validated.voice().referenceAudio().isBlank())) {
+        // 若编辑请求未传 reference_audio（为 null），保留该角色此前绑定的声纹；若显式传入空串 "" 则允许解绑恢复 Edge-TTS
+        boolean referenceAudioOmitted = candidate.voice() == null || candidate.voice().referenceAudio() == null;
+        if (exists && referenceAudioOmitted) {
             String prevRef = current.roleById().get(validated.id()).voice().referenceAudio();
             if (prevRef != null && !prevRef.isBlank()) {
                 validated = withReferenceAudio(validated, prevRef);

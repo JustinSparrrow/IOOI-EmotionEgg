@@ -147,6 +147,24 @@
 
       <div id="roleList" class="role-list"></div>
 
+      <!-- 独立自定义声纹库（存 PostgreSQL voice_profiles 表，不绑死 Agent 名称，支持下拉复用） -->
+      <div class="section-box" style="margin-top:10px;">
+        <div style="font-size:12px; font-weight:700; margin-bottom:6px; display:flex; justify-content:space-between; align-items:center;">
+          <span>🎙️ 我的声纹库（变声器）</span>
+          <span id="voiceLibCount" class="muted">0 个</span>
+        </div>
+        <p class="muted" style="margin:0 0 8px;">录 5~10 秒干声并自由命名入库，任意 Agent 都可在右侧下拉自选复用！</p>
+        <div class="field" style="margin-bottom:8px;">
+          <input id="vpNewName" placeholder="给新声纹起个名（如：我的原声 / 电台学姐）" maxlength="64" />
+        </div>
+        <div class="row" style="margin-bottom:10px;">
+          <input id="vpFileInput" type="file" accept="audio/*" style="display:none;" onchange="uploadVoiceLibraryFile(this)" />
+          <button class="btn secondary" style="flex:1; font-size:12px; padding:7px 10px;" onclick="triggerVoiceLibraryUpload()">📁 上传入库</button>
+          <button id="vpRecordBtn" class="btn rec" style="flex:1; font-size:12px; padding:7px 10px;" onclick="toggleRecordVoiceLibrary()">🎙️ 录 5 秒入库</button>
+        </div>
+        <div id="voiceLibList" class="role-list" style="margin:0; max-height:220px; overflow-y:auto;"></div>
+      </div>
+
       <div class="section-box" style="margin-top:10px;">
         <div style="font-size:12px; font-weight:700; margin-bottom:8px;">⚙️ 全局讨论设置</div>
         <div class="field">
@@ -230,13 +248,18 @@
       <!-- 音色配置与 5 秒参考干声克隆工作台 -->
       <div class="section-box">
         <h2 style="font-size:14px; margin-bottom:10px;">
-          <span>🎙️ 音色配置 & 5 秒零样本克隆样本</span>
-          <span id="cloneStatus" class="muted">尚未上传参考干声</span>
+          <span>🎙️ 音色配置 & 声纹库克隆（变声器下拉自选）</span>
+          <span id="cloneStatus" class="muted">未绑定克隆声纹</span>
         </h2>
+
+        <div class="field" style="margin-bottom:12px;">
+          <label for="fVoiceLibrary">🎛️ 绑定声纹库音色（从左侧「我的声纹库」下拉自选，支持多个小人共用同一声纹 + 不同情绪！）</label>
+          <select id="fVoiceLibrary" onchange="onVoiceLibraryChange()"></select>
+        </div>
 
         <div class="grid-3">
           <div class="field">
-            <label for="fVoiceId">默认 TTS 音色（Edge-TTS / 预设）</label>
+            <label for="fVoiceId">兜底默认音色（未选克隆声纹时走 Edge-TTS）</label>
             <input id="fVoiceId" list="voicePresets" placeholder="zh-CN-XiaoxiaoNeural" />
             <datalist id="voicePresets">
               <option value="zh-CN-XiaoxiaoNeural">晓晓（元气女声 · 乐乐）</option>
@@ -262,15 +285,15 @@
 
         <div class="row" style="margin-bottom:10px;">
           <input id="sampleFileInput" type="file" accept="audio/*" style="display:none;" onchange="uploadSelectedSample(this)" />
-          <button id="uploadSampleBtn" class="btn secondary" onclick="document.getElementById('sampleFileInput').click()">📁 上传 5~15 秒干声样本</button>
-          <button id="recordSampleBtn" class="btn rec" onclick="toggleRecordSample()">🎙️ 现场录制 5 秒克隆样本</button>
-          <button id="playSampleBtn" class="btn secondary" style="display:none;" onclick="playReferenceSample()">▶️ 试听已传样本</button>
+          <button id="uploadSampleBtn" class="btn secondary" onclick="document.getElementById('sampleFileInput').click()">📁 直接给本角色传干声</button>
+          <button id="recordSampleBtn" class="btn rec" onclick="toggleRecordSample()">🎙️ 现场录 5 秒绑本角色</button>
+          <button id="playSampleBtn" class="btn secondary" style="display:none;" onclick="playReferenceSample()">▶️ 试听已绑原声</button>
           <button id="previewTtsBtn" class="btn ok" onclick="previewVoiceTts()">🔊 试听小人合成声音</button>
         </div>
 
         <audio id="audioPlayer" controls style="width:100%; height:36px; display:none;"></audio>
         <p class="muted" style="margin:6px 0 0;">
-          提示：启动 <code>scripts/voice_service/server.py</code> 后即可点击「🔊 试听小人合成声音」（默认零显卡 Edge-TTS 立刻出声；配置本地 <code>COSYVOICE_API_URL</code> 后自动使用你上传的 5 秒样本克隆音色！）。
+          提示：选中声纹后可直接点「🔊 试听小人合成声音」（即选即听，自动复用已提取的 <code>.spk.pt</code> 声纹向量 + 叠加当前「语气/情绪指令」），满意后再点右上角「💾 保存并热生效」！
         </p>
       </div>
 
@@ -295,10 +318,13 @@
 
     let authState = loadAuthState();
     let overview = null;
+    let voiceProfiles = [];
     let currentRoleId = null;
     let isCreating = false;
     let mediaRecorder = null;
     let recordChunks = [];
+    let vpMediaRecorder = null;
+    let vpRecordChunks = [];
 
     function loadAuthState() {
       try { return JSON.parse(localStorage.getItem(STORAGE_KEY) || "{}"); } catch { return {}; }
@@ -372,12 +398,206 @@
         assetSel.appendChild(opt);
       });
 
+      await loadVoiceLibrary();
+
       renderRoleList();
       const target = selectId || currentRoleId || (overview.roles[0] && overview.roles[0].id);
       if (target && overview.roles.some(r => r.id === target)) {
         selectRole(target);
       } else if (overview.roles.length) {
         selectRole(overview.roles[0].id);
+      }
+    }
+
+    // ==================== 独立声纹库（PostgreSQL voice_profiles） ====================
+    async function loadVoiceLibrary() {
+      const res = await api("GET", "/api/voice-profiles");
+      voiceProfiles = (res.status === 200 && Array.isArray(res.data)) ? res.data : [];
+      document.getElementById("voiceLibCount").textContent = `${voiceProfiles.length} 个`;
+      renderVoiceLibraryList();
+    }
+
+    function renderVoiceLibraryList() {
+      const box = document.getElementById("voiceLibList");
+      box.innerHTML = "";
+      if (!voiceProfiles.length) {
+        box.innerHTML = `<div class="muted" style="text-align:center; padding:6px 0;">暂无自定义声纹，输入名字上传或录 5 秒试试～</div>`;
+        return;
+      }
+      voiceProfiles.forEach(vp => {
+        const div = document.createElement("div");
+        div.className = "role-item";
+        div.style.cursor = "default";
+        div.style.padding = "8px 10px";
+        const tag = vp.voiceprint_ready
+          ? `<span class="badge">✅ 已提取</span>`
+          : `<span class="badge" style="background:rgba(255,184,77,0.2);color:#ffb84d;">⏳ 待提取</span>`;
+        div.innerHTML = `
+          <div style="min-width:0; flex:1;">
+            <div style="font-size:12px; font-weight:700; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">🎙️ ${escapeHtml(vp.name)}</div>
+            <div style="margin-top:3px;">${tag}</div>
+          </div>
+          <div class="row" style="gap:4px; flex-wrap:nowrap;">
+            <button class="btn secondary" style="padding:4px 7px; font-size:11px;" title="试听原声" onclick="playVoiceProfileAudio(${vp.id})">▶️</button>
+            <button class="btn secondary" style="padding:4px 7px; font-size:11px;" title="重命名" onclick="renameVoiceProfile(${vp.id}, '${escapeHtml(vp.name).replace(/'/g, "\\'")}')">✏️</button>
+            <button class="btn danger" style="padding:4px 7px; font-size:11px;" title="删除" onclick="deleteVoiceProfile(${vp.id}, '${escapeHtml(vp.name).replace(/'/g, "\\'")}')">🗑️</button>
+          </div>
+        `;
+        box.appendChild(div);
+      });
+    }
+
+    function populateVoiceLibrarySelect(selectedPath) {
+      const sel = document.getElementById("fVoiceLibrary");
+      sel.innerHTML = "";
+      const noneOpt = document.createElement("option");
+      noneOpt.value = "";
+      noneOpt.textContent = "🚫 不使用克隆（走下方 Edge-TTS 默认音色）";
+      sel.appendChild(noneOpt);
+
+      let matched = !selectedPath;
+      voiceProfiles.forEach(vp => {
+        const opt = document.createElement("option");
+        opt.value = vp.audio_path;
+        opt.textContent = `🎙️ ${vp.name}（${vp.voiceprint_ready ? "声纹已提取 · 秒复用" : "首次合成自动提取"}）`;
+        if (selectedPath && vp.audio_path === selectedPath) {
+          opt.selected = true;
+          matched = true;
+        }
+        sel.appendChild(opt);
+      });
+
+      // 兼容此前直接绑在角色上的独立样本路径
+      if (selectedPath && !matched) {
+        const legacyOpt = document.createElement("option");
+        legacyOpt.value = selectedPath;
+        legacyOpt.textContent = "🎙️ 当前角色独立参考干声（未入声纹库）";
+        legacyOpt.selected = true;
+        sel.appendChild(legacyOpt);
+      }
+      onVoiceLibraryChange();
+    }
+
+    function onVoiceLibraryChange() {
+      const val = document.getElementById("fVoiceLibrary").value;
+      const vp = voiceProfiles.find(v => v.audio_path === val);
+      const status = document.getElementById("cloneStatus");
+      if (!val) {
+        status.textContent = "未绑定克隆声纹（走 Edge-TTS 默认音色）";
+      } else if (vp) {
+        status.textContent = `✅ 已选声纹「${vp.name}」${vp.voiceprint_ready ? "（已预提取）" : ""}`;
+      } else {
+        status.textContent = "✅ 已绑定角色独立干声样本";
+      }
+    }
+
+    function triggerVoiceLibraryUpload() {
+      const name = document.getElementById("vpNewName").value.trim();
+      if (!name) {
+        alert("请先给新声纹起个名字（例如：我的原声、温柔学姐）");
+        document.getElementById("vpNewName").focus();
+        return;
+      }
+      document.getElementById("vpFileInput").click();
+    }
+
+    async function createVoiceProfileFromBlob(blob, filename) {
+      const nameInput = document.getElementById("vpNewName");
+      const name = nameInput.value.trim();
+      if (!name) {
+        alert("请先填写声纹名称！");
+        return;
+      }
+      toast(`⏳ 正在保存声纹「${name}」并预提取声纹向量...`);
+      const form = new FormData();
+      form.append("name", name);
+      form.append("description", "");
+      form.append("file", blob, filename);
+      const res = await api("POST", "/api/voice-profiles", form, true);
+      if (res.status === 201) {
+        nameInput.value = "";
+        const readyTip = res.data.voiceprint_ready ? "（声纹已预提取完成！）" : "（已保存，首次合成自动提取）";
+        toast(`🎙️ 声纹「${res.data.name}」已入库${readyTip}`);
+        await loadVoiceLibrary();
+        populateVoiceLibrarySelect(document.getElementById("fVoiceLibrary").value || res.data.audio_path);
+      } else {
+        alert("入库失败: " + JSON.stringify(res.data));
+      }
+    }
+
+    async function uploadVoiceLibraryFile(input) {
+      const file = input.files && input.files[0];
+      if (!file) return;
+      await createVoiceProfileFromBlob(file, file.name);
+      input.value = "";
+    }
+
+    async function toggleRecordVoiceLibrary() {
+      const btn = document.getElementById("vpRecordBtn");
+      if (vpMediaRecorder && vpMediaRecorder.state === "recording") {
+        vpMediaRecorder.stop();
+        btn.textContent = "🎙️ 录 5 秒入库";
+        return;
+      }
+      const name = document.getElementById("vpNewName").value.trim();
+      if (!name) {
+        alert("请先给新声纹起个名字（例如：我的原声）再点录音！");
+        document.getElementById("vpNewName").focus();
+        return;
+      }
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        vpRecordChunks = [];
+        vpMediaRecorder = new MediaRecorder(stream);
+        vpMediaRecorder.ondataavailable = e => { if (e.data.size > 0) vpRecordChunks.push(e.data); };
+        vpMediaRecorder.onstop = async () => {
+          stream.getTracks().forEach(t => t.stop());
+          const blob = new Blob(vpRecordChunks, { type: vpMediaRecorder.mimeType || "audio/webm" });
+          await createVoiceProfileFromBlob(blob, `voice_profile.webm`);
+        };
+        vpMediaRecorder.start();
+        btn.textContent = "⏹️ 停止并入库";
+      } catch (err) {
+        alert("无法打开麦克风：" + err.message);
+      }
+    }
+
+    async function playVoiceProfileAudio(profileId) {
+      const resp = await fetch(`${API_BASE}/api/voice-profiles/${profileId}/audio`, {
+        headers: { "Authorization": "Bearer " + authState.userJwt }
+      });
+      if (!resp.ok) { alert("读取声纹音频失败"); return; }
+      const blob = await resp.blob();
+      const player = document.getElementById("audioPlayer");
+      player.src = URL.createObjectURL(blob);
+      player.style.display = "block";
+      player.play();
+    }
+
+    async function renameVoiceProfile(profileId, oldName) {
+      const next = prompt("请输入新的声纹名称：", oldName);
+      if (!next || !next.trim() || next.trim() === oldName) return;
+      const res = await api("PUT", `/api/voice-profiles/${profileId}`, { name: next.trim(), description: "" });
+      if (res.status === 200) {
+        toast(`✏️ 声纹已重命名为「${res.data.name}」`);
+        const curSelected = document.getElementById("fVoiceLibrary").value;
+        await loadVoiceLibrary();
+        populateVoiceLibrarySelect(curSelected);
+      } else {
+        alert("重命名失败: " + JSON.stringify(res.data));
+      }
+    }
+
+    async function deleteVoiceProfile(profileId, name) {
+      if (!confirm(`确定删除声纹「${name}」吗？（对应音频和声纹缓存也会一并清理）`)) return;
+      const res = await api("DELETE", `/api/voice-profiles/${profileId}`);
+      if (res.status === 204) {
+        toast(`🗑️ 已删除声纹「${name}」`);
+        const curSelected = document.getElementById("fVoiceLibrary").value;
+        await loadVoiceLibrary();
+        populateVoiceLibrarySelect(voiceProfiles.some(v => v.audio_path === curSelected) ? curSelected : "");
+      } else {
+        alert("删除失败: " + JSON.stringify(res.data));
       }
     }
 
@@ -427,8 +647,9 @@
       document.getElementById("fSpeed").value = role.voice?.speed ?? 1.0;
       document.getElementById("fPitch").value = role.voice?.pitch || "+0st";
 
+      const refAudio = role.voice?.reference_audio || "";
+      populateVoiceLibrarySelect(refAudio);
       const hasRef = Boolean(role.voice?.has_reference_audio);
-      document.getElementById("cloneStatus").textContent = hasRef ? "✅ 已绑定 5 秒克隆参考音频" : "尚未上传参考干声（当前走预设音色）";
       document.getElementById("playSampleBtn").style.display = hasRef ? "inline-flex" : "none";
       document.getElementById("uploadSampleBtn").disabled = false;
       document.getElementById("recordSampleBtn").disabled = false;
@@ -455,7 +676,7 @@
       document.getElementById("fVoiceId").value = "zh-CN-XiaoyiNeural";
       document.getElementById("fSpeed").value = 1.0;
       document.getElementById("fPitch").value = "+0st";
-      document.getElementById("cloneStatus").textContent = "请先保存新建角色，再上传 5 秒克隆干声";
+      populateVoiceLibrarySelect("");
       document.getElementById("playSampleBtn").style.display = "none";
       document.getElementById("uploadSampleBtn").disabled = true;
       document.getElementById("recordSampleBtn").disabled = true;
@@ -482,7 +703,8 @@
         voice: {
           voice_id: document.getElementById("fVoiceId").value.trim(),
           speed: Number(document.getElementById("fSpeed").value) || 1.0,
-          pitch: document.getElementById("fPitch").value.trim() || "0st"
+          pitch: document.getElementById("fPitch").value.trim() || "0st",
+          reference_audio: document.getElementById("fVoiceLibrary").value
         }
       };
 
@@ -610,7 +832,8 @@
             voice_id: document.getElementById("fVoiceId").value.trim(),
             speed: Number(document.getElementById("fSpeed").value) || 1.0,
             pitch: document.getElementById("fPitch").value.trim() || "0st",
-            tone: document.getElementById("fTone").value.trim() || "warm"
+            tone: document.getElementById("fTone").value.trim() || "warm",
+            reference_audio: document.getElementById("fVoiceLibrary").value
           })
         });
         if (!resp.ok) {

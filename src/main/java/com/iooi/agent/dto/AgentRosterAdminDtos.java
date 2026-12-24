@@ -122,11 +122,13 @@ public final class AgentRosterAdminDtos {
                 @JsonProperty("voice_id") String voiceId,
                 double speed,
                 String pitch,
+                @JsonProperty("reference_audio") String referenceAudio,
                 @JsonProperty("has_reference_audio") boolean hasReferenceAudio
         ) {}
 
         public static RoleAdminDetail from(AgentPersonaProfile role) {
-            boolean hasRef = role.voice().referenceAudio() != null && !role.voice().referenceAudio().isBlank();
+            String ref = role.voice().referenceAudio() == null ? "" : role.voice().referenceAudio();
+            boolean hasRef = !ref.isBlank();
             return new RoleAdminDetail(
                     role.id(),
                     role.name(),
@@ -136,7 +138,7 @@ public final class AgentRosterAdminDtos {
                     role.ledColor(),
                     role.defaultAsset(),
                     role.tone(),
-                    new VoiceDetail(role.voice().voiceId(), role.voice().speed(), role.voice().pitch(), hasRef),
+                    new VoiceDetail(role.voice().voiceId(), role.voice().speed(), role.voice().pitch(), ref, hasRef),
                     role.primaryEmotions(),
                     role.followupIds()
             );

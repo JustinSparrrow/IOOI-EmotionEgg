@@ -222,6 +222,30 @@ class TtsOrchestrator:
         self._voiceprint_cache[mem_key] = device_vp
         return device_vp, "MISS_EXTRACTED"
 
+    async def extract_voiceprint_file(self, reference_audio_path: str, trace_id: str) -> Tuple[str, str]:
+        """
+        对外预提取接口：在用户上传声纹入库时主动抽取 `.spk.pt` 声纹特征文件，
+        让后续任意 Agent 绑定该声纹时 0ms 直接复用。
+        """
+        ref_path = Path(reference_audio_path).resolve()
+        if not ref_path.is_file():
+            raise FileNotFoundError(f"reference audio not found: {reference_audio_path}")
+        if not self.is_cosyvoice_present:
+            raise RuntimeError("CosyVoice2-0.5B model not present on this host")
+
+        def _extract_sync() -> Tuple[str, str]:
+            model = self.get_cosyvoice_model()
+            if model is None:
+                raise RuntimeError("CosyVoice2 model not available")
+            _, status = self._get_or_extract_voiceprint(model, str(ref_path))
+            spk_file = ref_path.with_suffix(ref_path.suffix + ".spk.pt")
+            return str(spk_file), status
+
+        async with self._gpu_semaphore:
+            spk_path, status = await asyncio.to_thread(_extract_sync)
+        logger.info("[trace=%s] Voiceprint pre-extract ok status=%s path=%s", trace_id, status, spk_path)
+        return spk_path, status
+
     def _run_cosyvoice_sync(
         self,
         text: str,

@@ -98,7 +98,12 @@ public class VoiceController {
         if (req.roleId() != null && !req.roleId().isBlank()) {
             AgentPersonaProfile role = rosterLoader.findById(req.roleId())
                     .orElseThrow(() -> ApiException.notFound("角色不存在: " + req.roleId()));
-            voice = role.voice();
+            // 允许管理页试听时临时覆盖下拉框选中的声纹路径、语速或音色，无需先保存也能即选即听
+            String effectiveRef = req.referenceAudio() != null ? req.referenceAudio() : role.voice().referenceAudio();
+            String effectiveVoiceId = (req.voiceId() != null && !req.voiceId().isBlank()) ? req.voiceId() : role.voice().voiceId();
+            double effectiveSpeed = req.speed() != null ? req.speed() : role.voice().speed();
+            String effectivePitch = (req.pitch() != null && !req.pitch().isBlank()) ? req.pitch() : role.voice().pitch();
+            voice = new VoiceProfile(effectiveVoiceId, effectiveSpeed, effectivePitch, effectiveRef);
             if (req.tone() == null || req.tone().isBlank()) {
                 tone = role.tone();
             }
@@ -107,7 +112,7 @@ public class VoiceController {
                     req.voiceId() == null ? "zh-CN-XiaoxiaoNeural" : req.voiceId(),
                     req.speed() == null ? 1.0 : req.speed(),
                     req.pitch() == null ? "0st" : req.pitch(),
-                    ""
+                    req.referenceAudio() == null ? "" : req.referenceAudio()
             );
         }
 
@@ -134,6 +139,7 @@ public class VoiceController {
             Double speed,
             String pitch,
             String emotion,
-            String tone
+            String tone,
+            @JsonProperty("reference_audio") String referenceAudio
     ) {}
 }

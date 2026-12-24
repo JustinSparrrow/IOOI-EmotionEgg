@@ -141,6 +141,35 @@ public class HttpSpeechServiceGateway implements SpeechGateway {
     }
 
     @Override
+    public Optional<String> extractVoiceprint(String referenceAudioPath) {
+        if (referenceAudioPath == null || referenceAudioPath.isBlank()) {
+            return Optional.empty();
+        }
+        String traceId = "sp-" + UUID.randomUUID().toString().substring(0, 8);
+        long startNs = System.nanoTime();
+        log.info("[trace={}] Voiceprint extract -> path={}", traceId, referenceAudioPath);
+        try {
+            VoiceprintExtractApiResponse resp = restClient.post()
+                    .uri("/voiceprint/extract")
+                    .header("X-Trace-Id", traceId)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .body(Map.of("reference_audio_path", referenceAudioPath))
+                    .retrieve()
+                    .body(VoiceprintExtractApiResponse.class);
+            if (resp == null || resp.voiceprintPath() == null || resp.voiceprintPath().isBlank()) {
+                return Optional.empty();
+            }
+            long costMs = (System.nanoTime() - startNs) / 1_000_000L;
+            log.info("[trace={}] Voiceprint extract ok <- status={} cost={}ms", traceId, resp.cacheStatus(), costMs);
+            return Optional.of(resp.voiceprintPath().trim());
+        } catch (Exception ex) {
+            long costMs = (System.nanoTime() - startNs) / 1_000_000L;
+            log.warn("[trace={}] Voiceprint extract skipped (cost={}ms): {}", traceId, costMs, ex.getMessage());
+            return Optional.empty();
+        }
+    }
+
+    @Override
     public String providerName() {
         return "http:" + baseUrl;
     }
@@ -161,5 +190,10 @@ public class HttpSpeechServiceGateway implements SpeechGateway {
             @JsonProperty("emotion_label") String emotionLabel,
             Double confidence,
             String engine
+    ) {}
+
+    private record VoiceprintExtractApiResponse(
+            @JsonProperty("voiceprint_path") String voiceprintPath,
+            @JsonProperty("cache_status") String cacheStatus
     ) {}
 }

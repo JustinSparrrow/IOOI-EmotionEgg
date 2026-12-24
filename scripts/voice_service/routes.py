@@ -30,6 +30,11 @@ class TtsRequest(BaseModel):
     reference_audio_path: str = ""
 
 
+class VoiceprintExtractRequest(BaseModel):
+    """声纹入库时请求预提取 `.spk.pt` 声纹特征的请求体。"""
+    reference_audio_path: str
+
+
 def _resolve_trace_id(request: Request) -> str:
     """读取 Java 后端透传的 X-Trace-Id，方便在 iooi-app.log 与 iooi-voice.log 中双向关联排障。"""
     incoming = (request.headers.get("X-Trace-Id") or "").strip()
@@ -135,5 +140,35 @@ async def transcribe_and_emotion(request: Request, file: UploadFile = File(...))
         "emotion_label": emotion_label,
         "confidence": 0.9,
         "engine": "sensevoice-small",
+        "trace_id": trace_id,
+    }
+
+
+@router.post("/voiceprint/extract")
+async def extract_voiceprint(req: VoiceprintExtractRequest, request: Request):
+    """预提取参考干声的 CosyVoice 2 声纹向量（`.spk.pt`），存入磁盘供声纹库长期复用。"""
+    trace_id = _resolve_trace_id(request)
+    start_ms = time.perf_counter()
+    ref_path = req.reference_audio_path.strip()
+    if not ref_path:
+        raise HTTPException(status_code=400, detail="reference_audio_path must not be blank")
+
+    logger.info("[trace=%s] Voiceprint extract request path=%s", trace_id, ref_path)
+    try:
+        spk_path, status = await tts_engine.extract_voiceprint_file(ref_path, trace_id)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        logger.warning("[trace=%s] Voiceprint extract unavailable: %s", trace_id, exc)
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except Exception as exc:
+        logger.exception("[trace=%s] Voiceprint extract failed: %s", trace_id, exc)
+        raise HTTPException(status_code=500, detail=f"Voiceprint extract failed: {exc}") from exc
+
+    elapsed = int((time.perf_counter() - start_ms) * 1000)
+    return {
+        "voiceprint_path": spk_path,
+        "cache_status": status,
+        "cost_ms": elapsed,
         "trace_id": trace_id,
     }

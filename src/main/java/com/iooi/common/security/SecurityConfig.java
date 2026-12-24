@@ -89,6 +89,7 @@ public class SecurityConfig {
                         .requestMatchers("/api/reports/**").hasRole("USER")
                         .requestMatchers("/api/agent/runs/**", "/api/agent/memories/**", "/api/agent/memory-preference").hasRole("USER")
                         .requestMatchers("/api/agent/roster/**").hasRole("USER")
+                        .requestMatchers("/api/voice-profiles/**").hasRole("USER")
                         .anyRequest().authenticated()
                 )
                 .exceptionHandling(ex -> ex

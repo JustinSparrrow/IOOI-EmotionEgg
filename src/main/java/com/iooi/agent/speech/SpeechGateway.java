@@ -22,6 +22,14 @@ public interface SpeechGateway {
      */
     Optional<SynthesizedAudio> synthesize(String text, VoiceProfile voice, String emotionLabel, String tone);
 
+    /**
+     * 预提取参考干声的持久化声纹向量（{@code .spk.pt}），供声纹库长期复用。
+     * 若语音服务暂未启动，返回 {@link Optional#empty()}，待首次合成时自动补提取。
+     */
+    default Optional<String> extractVoiceprint(String referenceAudioPath) {
+        return Optional.empty();
+    }
+
     String providerName();
 
     /**

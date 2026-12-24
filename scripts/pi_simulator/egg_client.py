@@ -12,16 +12,26 @@ IOOI 情绪蛋 — 树莓派（Linux）Python 硬件端模拟客户端
 """
 
 import argparse
+import base64
+import http.client
 import json
 import os
 import stat
 import sys
 import urllib.error
+import urllib.parse
 import urllib.request
 import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Callable, Dict, Optional, Tuple
+
+# 确保同级 hardware_hal 模块无论从哪个目录启动都能正常导入
+_SCRIPT_DIR = str(Path(__file__).resolve().parent)
+if _SCRIPT_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPT_DIR)
+
+from hardware_hal import EggHardwareAdapter, RaspberryPiHardwareSkeleton, SimulatedEggHardware
 
 # 统一采用 Asia/Shanghai (+08:00) 时区，与后端 docs/API.md 契约保持一致
 SHANGHAI_TZ = timezone(timedelta(hours=8))
@@ -287,6 +297,306 @@ def cmd_chat(args: argparse.Namespace, state: Dict[str, Any]) -> int:
     return 1
 
 
+def stream_sse_request(
+    base_url: str,
+    path: str,
+    body_bytes: bytes,
+    content_type: str,
+    bearer_token: str,
+    on_event: Callable[[str, Dict[str, Any]], None],
+    timeout: float = 90.0,
+) -> int:
+    """
+    零第三方依赖的 SSE 流式 HTTP 客户端（基于标准库 http.client）。
+    边收边按 `\\n\\n` 帧边界解析并回调 `on_event(event_name, payload)`，实现真正的逐条实时响应。
+    """
+    parsed = urllib.parse.urlsplit(base_url.rstrip("/") + path)
+    conn_cls = http.client.HTTPSConnection if parsed.scheme == "https" else http.client.HTTPConnection
+    port = parsed.port or (443 if parsed.scheme == "https" else 80)
+    target = parsed.path + (f"?{parsed.query}" if parsed.query else "")
+
+    conn = conn_cls(parsed.hostname, port, timeout=timeout)
+    try:
+        headers = {
+            "Accept": "text/event-stream",
+            "Content-Type": content_type,
+            "Content-Length": str(len(body_bytes)),
+            "Authorization": f"Bearer {bearer_token}",
+        }
+        conn.request("POST", target, body=body_bytes, headers=headers)
+        resp = conn.getresponse()
+        if resp.status != 200:
+            err_body = resp.read().decode("utf-8", errors="replace")
+            print(f"[ERROR] SSE HTTP {resp.status}: {err_body}", file=sys.stderr)
+            return resp.status
+
+        event_name = "message"
+        data_lines = []
+        while True:
+            raw_line = resp.readline()
+            if not raw_line:
+                break
+            line = raw_line.decode("utf-8", errors="replace").rstrip("\r\n")
+            if line == "":
+                if data_lines:
+                    raw_data = "\n".join(data_lines)
+                    try:
+                        payload = json.loads(raw_data)
+                    except json.JSONDecodeError:
+                        payload = {"raw": raw_data}
+                    on_event(event_name, payload)
+                event_name = "message"
+                data_lines = []
+            elif line.startswith("event:"):
+                event_name = line[6:].strip()
+            elif line.startswith("data:"):
+                data_lines.append(line[5:].strip())
+        return 200
+    finally:
+        conn.close()
+
+
+def build_multipart_form(
+    fields: Dict[str, str],
+    file_field: str,
+    filename: str,
+    file_bytes: bytes,
+    file_mime: str = "audio/wav",
+) -> Tuple[bytes, str]:
+    """用 Python 标准库拼装 multipart/form-data 请求体（专供树莓派上传短录音到 /api/agent/voice/stream）。"""
+    boundary = f"----IOOIEdgeBoundary{uuid.uuid4().hex}"
+    chunks = []
+    for k, v in fields.items():
+        chunks.append(
+            f"--{boundary}\r\n"
+            f'Content-Disposition: form-data; name="{k}"\r\n\r\n'
+            f"{v}\r\n".encode("utf-8")
+        )
+    chunks.append(
+        (
+            f"--{boundary}\r\n"
+            f'Content-Disposition: form-data; name="{file_field}"; filename="{filename}"\r\n'
+            f"Content-Type: {file_mime}\r\n\r\n"
+        ).encode("utf-8")
+    )
+    chunks.append(file_bytes)
+    chunks.append(f"\r\n--{boundary}--\r\n".encode("utf-8"))
+    return b"".join(chunks), f"multipart/form-data; boundary={boundary}"
+
+
+def create_hardware_adapter(args: argparse.Namespace) -> EggHardwareAdapter:
+    """根据命令行参数创建桌面模拟器或树莓派真机硬件骨架适配器。"""
+    save_dir = Path(args.save_audio_dir) if getattr(args, "save_audio_dir", None) else None
+    play_audio = bool(getattr(args, "play_audio", False))
+    if getattr(args, "pi_mode", False):
+        return RaspberryPiHardwareSkeleton(play_audio=play_audio, save_audio_dir=save_dir)
+    return SimulatedEggHardware(play_audio=play_audio, save_audio_dir=save_dir)
+
+
+def make_sse_handler(hal: EggHardwareAdapter) -> Callable[[str, Dict[str, Any]], None]:
+    """统一处理多小人 SSE 事件并联动硬件抽象层（灯效 + 动画 + 语音队列 + 记忆唤醒）。"""
+    current_epoch = {"value": 0}
+
+    def _on_event(event_name: str, payload: Dict[str, Any]) -> None:
+        if event_name == "asr_result":
+            print(
+                f"\n🎙️ [ASR识别] \"{payload.get('text')}\" "
+                f"(声学情绪={payload.get('emotion_label')}, 引擎={payload.get('engine')})"
+            )
+        elif event_name == "session_started":
+            current_epoch["value"] = int(payload.get("epoch", 0))
+            speakers = " -> ".join(payload.get("planned_speakers") or [])
+            print(f"🎬 [开始接力] Epoch #{current_epoch['value']} | 上场顺序: {speakers}")
+        elif event_name == "memories_recalled":
+            memories = payload.get("memories") or []
+            if memories:
+                print(f"🧠 [唤醒长期记忆] 命中 {len(memories)} 条:")
+                for m in memories:
+                    score = f"sim={m.get('similarity', 0):.2f}" if m.get("strategy") == "vector" else "recent"
+                    print(f"   - ({m.get('memory_type')} | {score}) {m.get('content')}")
+        elif event_name == "speaker_turn":
+            name = payload.get("speaker_name") or payload.get("speaker_id")
+            text = payload.get("text") or ""
+            color = payload.get("led_color") or "#7C8CFF"
+            asset = payload.get("asset_id") or "anim_idle"
+            tag = f"降级:{payload.get('reason')}" if payload.get("degraded") else f"第{int(payload.get('turn_index', 0)) + 1}棒"
+            print(f"\n🥚 [{name}] ({tag} · tone={payload.get('tone')}): {text}")
+            hal.set_led_color(color, str(name))
+            hal.play_animation(asset, str(name))
+        elif event_name == "speaker_audio":
+            audio_b64 = payload.get("audio_base64") or ""
+            if audio_b64 and int(payload.get("epoch", 0)) == current_epoch["value"]:
+                audio_bytes = base64.b64decode(audio_b64)
+                hal.enqueue_audio(
+                    audio_bytes,
+                    str(payload.get("content_type") or "audio/mpeg"),
+                    str(payload.get("speaker_id") or "speaker"),
+                    current_epoch["value"],
+                )
+        elif event_name == "discussion_done":
+            tools = payload.get("tools") or []
+            tool_str = ", ".join(f"{t.get('name')}({t.get('duration_ms')}ms)" for t in tools)
+            extra = f" | 工具: {tool_str}" if tool_str else ""
+            print(f"\n✅ [本轮结束] run_id={payload.get('run_id')} status={payload.get('status')}{extra}\n")
+        elif event_name == "discussion_interrupted":
+            hal.stop_audio_immediately()
+            print(
+                f"\n⚡ [Barge-In 打断] Epoch #{payload.get('epoch')} "
+                f"已被新代次 #{payload.get('superseded_by')} 接管\n"
+            )
+
+    return _on_event
+
+
+def cmd_discuss(args: argparse.Namespace, state: Dict[str, Any]) -> int:
+    """（Stage 3/4）通过 SSE 流式接入多小人圆桌讨论，并联动硬件 HAL 灯效/动画/语音播放。"""
+    device_token = state.get("device_token")
+    if not device_token:
+        print("[ERROR] 缺少 device_token，请先执行 bind。", file=sys.stderr)
+        return 1
+
+    hal = create_hardware_adapter(args)
+    try:
+        event_id = f"disc-{datetime.now(SHANGHAI_TZ).strftime('%Y%m%d%H%M%S')}-{uuid.uuid4().hex[:6]}"
+        payload = {
+            "session_key": args.session,
+            "event_id": event_id,
+            "occurred_at": datetime.now(SHANGHAI_TZ).isoformat(timespec="seconds"),
+            "text": args.text,
+            "emotion_label": args.emotion,
+            "preferred_speaker": args.speaker or None,
+            "max_speakers": args.max_speakers,
+            "network_state": args.network_state,
+            "enable_tts": not args.no_tts,
+        }
+        status = stream_sse_request(
+            args.base_url,
+            "/api/agent/discussions/stream",
+            json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+            "application/json; charset=utf-8",
+            device_token,
+            make_sse_handler(hal),
+        )
+        hal.wait_audio_drained()
+        return 0 if status == 200 else 1
+    finally:
+        hal.close()
+
+
+def cmd_voice(args: argparse.Namespace, state: Dict[str, Any]) -> int:
+    """（Stage 3/4）模拟树莓派全链路语音交互：录音/本地音频 -> /api/agent/voice/stream -> SSE 流式回放。"""
+    device_token = state.get("device_token")
+    if not device_token:
+        print("[ERROR] 缺少 device_token，请先执行 bind。", file=sys.stderr)
+        return 1
+
+    hal = create_hardware_adapter(args)
+    try:
+        if args.wav:
+            wav_path = Path(args.wav)
+            if not wav_path.is_file():
+                print(f"[ERROR] 指定的音频文件不存在: {wav_path}", file=sys.stderr)
+                return 1
+            audio_bytes = wav_path.read_bytes()
+            filename = wav_path.name
+            mime = "audio/webm" if filename.lower().endswith(".webm") else "audio/wav"
+        else:
+            audio_bytes, filename = hal.record_voice_clip(args.record_sec)
+            mime = "audio/wav"
+
+        fields = {
+            "session_key": args.session,
+            "max_speakers": str(args.max_speakers),
+        }
+        if args.speaker:
+            fields["preferred_speaker"] = args.speaker
+        body_bytes, content_type = build_multipart_form(fields, "file", filename, audio_bytes, mime)
+
+        status = stream_sse_request(
+            args.base_url,
+            "/api/agent/voice/stream",
+            body_bytes,
+            content_type,
+            device_token,
+            make_sse_handler(hal),
+            timeout=120.0,
+        )
+        hal.wait_audio_drained()
+        return 0 if status == 200 else 1
+    finally:
+        hal.close()
+
+
+def cmd_interactive(args: argparse.Namespace, state: Dict[str, Any]) -> int:
+    """
+    桌面交互式树莓派模拟终端：
+    - 直接输入中文回车即触发多小人 SSE 讨论；
+    - 输入 `:wav 音频路径` 模拟树莓派语音直连 `/api/agent/voice/stream`；
+    - 输入 `:stop` 模拟 Barge-In 物理拍蛋打断；输入 `:quit` 退出。
+    """
+    device_token = state.get("device_token")
+    if not device_token:
+        print("[ERROR] 缺少 device_token，请先执行 bind。", file=sys.stderr)
+        return 1
+
+    hal = create_hardware_adapter(args)
+    print(f"🥚 IOOI 情绪蛋树莓派模拟器已就绪（session={args.session}, tts={'开' if not args.no_tts else '关'}）")
+    print("   直接输入文字聊天 | `:wav 路径` 发送语音 | `:stop` 模拟打断停播 | `:quit` 退出\n")
+    try:
+        while True:
+            try:
+                user_line = input("你 > ").strip()
+            except (EOFError, KeyboardInterrupt):
+                print()
+                break
+            if not user_line:
+                continue
+            if user_line in (":quit", ":q", "exit"):
+                break
+            if user_line == ":stop":
+                hal.stop_audio_immediately()
+                continue
+
+            # 每次新一轮发言前先执行 Barge-In 清空旧播放队列
+            hal.stop_audio_immediately()
+
+            if user_line.startswith(":wav "):
+                wav_path = Path(user_line[5:].strip().strip('"'))
+                if not wav_path.is_file():
+                    print(f"[ERROR] 音频不存在: {wav_path}")
+                    continue
+                mime = "audio/webm" if wav_path.suffix.lower() == ".webm" else "audio/wav"
+                body_bytes, ct = build_multipart_form(
+                    {"session_key": args.session, "max_speakers": str(args.max_speakers)},
+                    "file", wav_path.name, wav_path.read_bytes(), mime,
+                )
+                stream_sse_request(
+                    args.base_url, "/api/agent/voice/stream", body_bytes, ct,
+                    device_token, make_sse_handler(hal), timeout=120.0,
+                )
+            else:
+                event_id = f"pi-{datetime.now(SHANGHAI_TZ).strftime('%Y%m%d%H%M%S')}-{uuid.uuid4().hex[:6]}"
+                payload = {
+                    "session_key": args.session,
+                    "event_id": event_id,
+                    "occurred_at": datetime.now(SHANGHAI_TZ).isoformat(timespec="seconds"),
+                    "text": user_line,
+                    "emotion_label": args.emotion,
+                    "max_speakers": args.max_speakers,
+                    "network_state": "wifi",
+                    "enable_tts": not args.no_tts,
+                }
+                stream_sse_request(
+                    args.base_url, "/api/agent/discussions/stream",
+                    json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+                    "application/json; charset=utf-8",
+                    device_token, make_sse_handler(hal),
+                )
+        return 0
+    finally:
+        hal.close()
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="IOOI 情绪蛋树莓派（Linux）Python 模拟器")
     parser.add_argument(
@@ -348,6 +658,34 @@ def build_parser() -> argparse.ArgumentParser:
     p_chat.add_argument("--occurred-at", default=None, help="ISO-8601 时间，默认当前东八区时间")
     p_chat.add_argument("--network-state", default="wifi", help="wifi / 4g / offline_sync")
     p_chat.set_defaults(func=cmd_chat)
+
+    def _add_hal_flags(sp: argparse.ArgumentParser) -> None:
+        sp.add_argument("--session", default="sess-pi-council", help="多轮会话标识")
+        sp.add_argument("--max-speakers", type=int, default=2, help="每轮接力发言小人数（1~3）")
+        sp.add_argument("--speaker", default="", help="可选点名先发言的角色 ID（如 joy/sadness/anger）")
+        sp.add_argument("--play-audio", action="store_true", help="在本机扬声器实时播放小人合成语音")
+        sp.add_argument("--save-audio-dir", default="", help="可选目录：将每句合成音频落盘便于检查")
+        sp.add_argument("--pi-mode", action="store_true", help="启用树莓派硬件骨架适配器（供硬件联调替换）")
+
+    p_disc = sub.add_parser("discuss", help="（Stage 3/4）流式接入多小人圆桌讨论 SSE + 硬件 HAL 模拟")
+    p_disc.add_argument("--text", required=True, help="用户说的话")
+    p_disc.add_argument("--emotion", default="neutral", help="情绪标签")
+    p_disc.add_argument("--network-state", default="wifi")
+    p_disc.add_argument("--no-tts", action="store_true", help="关闭语音合成，仅看文字/灯效/动画")
+    _add_hal_flags(p_disc)
+    p_disc.set_defaults(func=cmd_discuss)
+
+    p_voice = sub.add_parser("voice", help="（Stage 3/4）树莓派全链路语音流：录音或 --wav -> /api/agent/voice/stream")
+    p_voice.add_argument("--wav", default="", help="本地测试音频路径（WAV/WEBM，无麦克风时模拟树莓派录音）")
+    p_voice.add_argument("--record-sec", type=float, default=4.0, help="Linux 树莓派 arecord 录音时长（秒）")
+    _add_hal_flags(p_voice)
+    p_voice.set_defaults(func=cmd_voice)
+
+    p_inter = sub.add_parser("interactive", help="启动桌面交互式树莓派模拟器（持续多轮 SSE + 语音 + Barge-In）")
+    p_inter.add_argument("--emotion", default="neutral", help="默认文本情绪标签")
+    p_inter.add_argument("--no-tts", action="store_true", help="关闭语音合成")
+    _add_hal_flags(p_inter)
+    p_inter.set_defaults(func=cmd_interactive)
 
     return parser
 

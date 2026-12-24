@@ -153,13 +153,29 @@
     > 若安全护栏触发或模型超时/格式非法，返回降级结果：`status = "degraded"`、`reason = "timeout" / "safety_guard" / ...`，并保证 `asset_id` 落在白名单内。
 - **`GET /api/agent/runs/{id}`**（用户 JWT）— 查询某次 Agent 运行审计记录与工具调用耗时
 
-### 3.2 长期记忆管理（用户 JWT，阶段 2 基础版 → 阶段 4 接入 `pgvector` + 后台自动提炼）
-- **`GET /api/agent/memories`** — 查看未过期的长期记忆列表
-- **`POST /api/agent/memories`** — 手动写入一条记忆（`{ "interaction_id": 101, "content": "喜欢打羽毛球" }`）
-- **`DELETE /api/agent/memories/{id}`** — 删除（遗忘）指定记忆 → `204`
-- **`PUT /api/agent/memory-preference`** — 开启/暂停自动记忆（`{ "paused": true }`）→ `204`
+### 3.2 长期记忆管理与语义检索（用户 JWT，Stage 4 已接入 `pgvector` HNSW + 后台异步提炼）
+- **`GET /api/agent/memories`** — 查看未过期的长期记忆列表（按时间倒序，最多 100 条）
+- **`GET /api/agent/memories/search?q={query}&topK={5}`** — 基于 `pgvector` 余弦相似度语义检索当前用户的长期记忆，返回 `[{ id, memory_type, content, similarity, strategy }]`
+- **`POST /api/agent/memories`** — 手动写入一条记忆（`{ "interaction_id": 101, "memory_type": "preference", "content": "喜欢打羽毛球" }`），自动计算并落库 512 维向量 → `201 Created`
+- **`POST /api/agent/memories/reindex`** — 为尚未生成向量的历史有效记忆执行增量向量回填 → `200 OK`
+- **`DELETE /api/agent/memories/{id}`** — 删除（遗忘）指定记忆（强校验归属）→ `204 No Content`
+- **`GET /api/agent/memory-preference`** — 查询隐私开关状态、当前向量网关与已向量化记忆覆盖率
+- **`PUT /api/agent/memory-preference`** — 开启/暂停自动记忆与对话记忆注入（`{ "paused": true }`）→ `204 No Content`
 
-### 3.3 异步日报与故障重放（用户 JWT，阶段 2/4 完善）
+### 3.3 多小人 SSE 接力讨论与全链路语音交互（Stage 3/4）
+- **`POST /api/agent/discussions/stream`**（设备 Bearer Token，`Accept: text/event-stream`）
+  - 支持多情绪小人逐条接力讨论、Barge-In 抢占打断（`interrupted_epoch`）与可选逐条语音合成（`enable_tts: true`）。
+  - SSE 事件流顺序：`session_started` → `memories_recalled`（命中语义记忆时）→ 多次 `speaker_turn` + `speaker_audio` → `discussion_done`（或被抢占时 `discussion_interrupted`）。
+- **`POST /api/agent/voice/stream`**（设备 Bearer Token，`multipart/form-data`，字段：`file`、`session_key`、`max_speakers`、`preferred_speaker`）
+  - 接收树莓派或浏览器上传短音频 → 本地 `SenseVoice-Small` 转写文字并识别 7 类声学情绪（第一时间推送 `asr_result`）→ 自动接力多小人讨论与专属音色下发。
+- **`POST /api/agent/tts`**（`ROLE_USER` 或 `ROLE_DEVICE`）— 单句语音合成试听（返回音频流及 `X-Speech-Engine` 响应头）。
+
+### 3.4 角色花名册热更新与声纹库管理（用户 JWT，Stage 3）
+- **`GET /api/agent/roster`**（公开只读）— 获取当前生效角色列表（灯色、动画、温度、音色）
+- **`GET/PUT /api/agent/roster/admin`**、**`POST /api/agent/roster/roles`**、**`PUT/DELETE /api/agent/roster/roles/{id}`** — 在线热更新角色花名册、Prompt 与剧场规则（实时落盘 `data/agents/`）
+- **`GET/POST /api/voice-profiles`**、**`PATCH/DELETE /api/voice-profiles/{id}`**、**`POST /api/voice-profiles/{id}/preview`**、**`GET /api/voice-profiles/{id}/audio`** — 自定义 5 秒声纹采集入库、预提取 `.spk.pt` 特征向量、原声回放与情绪试听。
+
+### 3.5 异步日报与故障重放（用户 JWT，Stage 2）
 - **`GET /api/reports/{date}`** — 查询指定日期（`YYYY-MM-DD`）的情绪日报状态（`pending / ready / failed`）与各情绪计数
 - **`POST /api/reports/{date}/retry`** — 失败日报手动重新入队 → `202 Accepted`
 

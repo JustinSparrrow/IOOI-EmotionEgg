@@ -17,7 +17,8 @@
 | `agent_runs` | 阶段 2 (V2) | 每次对话的执行结果、状态机、降级原因 | AI 可靠性状态机（`completed / degraded + reason`） |
 | `agent_messages` | 阶段 2 (V2) | 短期对话历史（user / assistant 回合） | 上下文召回 |
 | `agent_tool_calls` | 阶段 2 (V2) | 工具调用审计日志（仅存名称/状态/耗时） | 可观测性与隐私保护（不存原始敏感入参/结果） |
-| `agent_memories` | 阶段 2→4 (V2/V4) | 情景记忆（30天）与长期偏好记忆 | 阶段 4 升级 `vector` 列 + Redis 后台异步提炼 |
+| `agent_memories` | 阶段 2→4 (V2/V4) | 情景记忆（30天）与长期偏好记忆 | `embedding vector(512)` + **HNSW 余弦索引** + 后台异步语义去重提炼 |
+| `voice_profiles` | 阶段 3 (V3) | 用户自定义声纹资产库（干声路径 + `.spk.pt` 缓存） | 声纹与角色解耦，支持跨 Agent 零延迟复用 |
 
 ---
 
@@ -74,13 +75,17 @@
 
 ---
 
-## 三、阶段 2~4 扩展表预览（提前了解全貌，分阶段用 Flyway V2/V3/V4 演进）
+## 三、阶段 2~4 扩展表详细说明（对应 Flyway V2 / V3 / V4）
 
-1. **`daily_reports`（合并型异步 Outbox 表）**
-   - 唯一键 `(user_id, report_date)`，通过 `version` 与 `completed_version` 对比判断状态（`pending / ready / failed`），配合 `available_at` 实现失败退避重试与 Redis 宕机后的数据库扫表追平。
-2. **`agent_sessions`（会话租约表）**
-   - 唯一键 `(user_id, device_id, session_key)`，通过 `lease_version`（单调递增 fencing token）与 `lease_until` 防止同一会话并发请求互相覆盖，同时**不占用数据库连接**。
-3. **`agent_runs` / `agent_messages` / `agent_tool_calls`**
-   - `agent_runs.interaction_id` 唯一约束保证一个事件只对应一次运行记录；记录 `status (completed/degraded)`、`reason`、`steps`、`persona`、`tone`、`asset_id`。
-4. **`agent_memories`**
-   - 区分 `memory_type`（`episodic` 30 天过期 vs `preference` 长期偏好），阶段 4 增加 `embedding vector(1024)`（维度依所选 Embedding 模型而定）与 HNSW 索引。
+1. **`daily_reports`（V2 · 合并型异步 Outbox 表）**
+   - 唯一键 `(user_id, report_date)`，通过 `version` 与 `completed_version` 对比判断状态（`pending / ready / failed`），配合 PostgreSQL 部分索引 `idx_daily_reports_outbox_scan` 与 `available_at` 实现失败退避重试与 Redis 宕机后的扫表追平。
+2. **`agent_sessions`（V2 · 会话租约表）**
+   - 唯一键 `(user_id, device_id, session_key)`，通过单调递增 `lease_version`（Fencing Token）与 `lease_until` 实现无长事务并发控制，并在 Stage 3 复用为多小人讨论 Barge-In 打断代次号（Epoch）。
+3. **`agent_runs` / `agent_messages` / `agent_tool_calls`（V2 · 运行审计与短期记忆）**
+   - `agent_runs.interaction_id` 唯一约束保证一个事件至多对应一次运行记录；记录 `status (completed/degraded)`、`reason`、`steps`、`persona`、`tone`、`asset_id`；`agent_tool_calls` 严格遵守隐私最小化，仅落库工具名、状态与耗时。
+4. **`voice_profiles`（V3 · 自定义声纹库表）**
+   - 关联 `user_id`，保存用户上传的 5~10 秒干声路径 `audio_path` 与 CosyVoice 2 预提取的持久化声纹特征路径 `voiceprint_path`（`.spk.pt`），支持多角色自由绑定与一键换声。
+5. **`agent_memories`（V2 + V4 · pgvector 长期记忆表）**
+   - 区分 `memory_type`（`episodic` 30 天自然过期 vs `preference` 长期偏好）；
+   - V4 开启 `CREATE EXTENSION IF NOT EXISTS vector`，追加 `embedding vector(512)` 列与 HNSW 余弦索引 `idx_agent_memories_embedding_hnsw USING hnsw (embedding vector_cosine_ops)`；
+   - 由本地 CPU `bge-small-zh-v1.5`（或兼容 OpenAI Embedding API）生成 512 维归一化向量，写入时自动语义去重合并，检索时执行 `embedding <=> CAST(:queryVector AS vector)` 毫秒级召回。

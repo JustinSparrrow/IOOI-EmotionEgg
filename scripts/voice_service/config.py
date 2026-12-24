@@ -51,7 +51,7 @@ def _resolve_models_root() -> Path:
 
 
 def _init_logger() -> logging.Logger:
-    """初始化控制台 + 10MB 滚动文件双输出日志器。"""
+    """初始化控制台 + 日志文件双输出；本地开发默认每次启动覆盖旧日志（生产设 VOICE_LOG_OVERWRITE=0 切回滚动保留）。"""
     log = logging.getLogger("iooi.voice")
     log.setLevel(logging.INFO)
     if not log.handlers:
@@ -59,9 +59,13 @@ def _init_logger() -> logging.Logger:
             fmt="%(asctime)s  %(levelname)-5s --- [iooi-voice-service] %(message)s",
             datefmt="%Y-%m-%dT%H:%M:%S",
         )
-        file_handler = RotatingFileHandler(
-            LOG_FILE, maxBytes=10 * 1024 * 1024, backupCount=7, encoding="utf-8"
-        )
+        overwrite = os.environ.get("VOICE_LOG_OVERWRITE", "1") != "0"
+        if overwrite:
+            file_handler: logging.Handler = logging.FileHandler(LOG_FILE, mode="w", encoding="utf-8")
+        else:
+            file_handler = RotatingFileHandler(
+                LOG_FILE, maxBytes=10 * 1024 * 1024, backupCount=7, encoding="utf-8"
+            )
         file_handler.setFormatter(formatter)
         console_handler = logging.StreamHandler()
         console_handler.setFormatter(formatter)

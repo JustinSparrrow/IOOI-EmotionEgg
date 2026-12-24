@@ -124,10 +124,11 @@ class TtsOrchestrator:
 
     @staticmethod
     def build_instruct(emotion: str, tone: str) -> str:
-        """把情绪标签与角色语气转换为 CosyVoice 2 自然语言情绪指令。"""
+        """把情绪标签与角色语气转换为 CosyVoice 2 官方格式指令（必须以 <|endofprompt|> 结尾，防止把指令念出来）。"""
         t = (tone or "").strip().lower()
         e = (emotion or "").strip().lower()
-        return _TONE_INSTRUCT_MAP.get(t) or _EMOTION_INSTRUCT_MAP.get(e) or "用自然亲切的语气说"
+        desc = _TONE_INSTRUCT_MAP.get(t) or _EMOTION_INSTRUCT_MAP.get(e) or "用自然亲切的语气说"
+        return f"{desc}<|endofprompt|>"
 
     @staticmethod
     def speed_to_edge_rate(speed: float) -> str:
@@ -161,10 +162,11 @@ class TtsOrchestrator:
         if model is None:
             raise RuntimeError("CosyVoice2 model not available")
 
+        # 裁剪前 8 秒参考干声（CosyVoice 2 音色还原甜点区间，同时大幅加速特征提取）
         prompt_wav = ensure_16k_mono_wav(
             reference_audio_path,
-            cache_key=f"ref_{safe_cache_stem(reference_audio_path)}",
-            max_seconds=15,
+            cache_key=f"ref8s_{safe_cache_stem(reference_audio_path)}",
+            max_seconds=8,
         )
         instruct = self.build_instruct(emotion, tone)
         clamped_speed = max(0.7, min(1.5, float(speed or 1.0)))

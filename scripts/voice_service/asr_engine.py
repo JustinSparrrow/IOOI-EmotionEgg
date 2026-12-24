@@ -62,7 +62,9 @@ class SenseVoiceAsrEngine:
 
                 model_ref = str(SENSEVOICE_MODEL_DIR) if self.is_model_present else SENSEVOICE_MODEL_ID
                 logger.info("Loading SenseVoice-Small from %s (device=%s) ...", model_ref, ASR_DEVICE)
-                self._model = AutoModel(model=model_ref, trust_remote_code=False, device=ASR_DEVICE)
+                self._model = AutoModel(
+                    model=model_ref, trust_remote_code=False, device=ASR_DEVICE, disable_update=True
+                )
                 logger.info("SenseVoice-Small ready on %s", ASR_DEVICE)
                 return self._model
             except Exception as exc:

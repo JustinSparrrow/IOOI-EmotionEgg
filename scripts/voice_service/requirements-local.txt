@@ -24,6 +24,8 @@ onnx==1.16.0
 onnxruntime==1.18.0
 openai-whisper
 protobuf==4.25
+pyarrow==18.1.0
+pyworld-prebuilt>=0.3.4
 pydantic==2.7.0
 rich==13.7.1
 soundfile==0.12.1

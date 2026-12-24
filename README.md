@@ -51,7 +51,6 @@ flowchart LR
     COUNCIL --> PG
     MEM --> PG
     REPORT --> PG
-    REPORT --> REDIS
     GW -->|"HTTPS"| LLM
     GW -->|"HTTP + X-Trace-Id"| PY
 ```

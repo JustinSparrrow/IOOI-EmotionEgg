@@ -74,7 +74,6 @@ flowchart TB
     DEVICE --> PG
     EMOTION --> PG
     REPORT --> PG
-    REPORT --> REDIS
     SVC --> PG
     COUNCIL --> PG
 
@@ -104,7 +103,7 @@ flowchart TB
 | **`user`** | `UserController`, `UserService`, `UserEntity`, `UserRepository` | 用户注册、BCrypt 登录签发 HS256 JWT、资料与 `memory_paused` 隐私总开关 | 密码强加盐哈希，用户名唯一冲突返 `409` |
 | **`device`** | `DeviceController`, `DeviceService`, `DeviceTokenService`, `DeviceEntity` | 树莓派设备绑定、32 字节随机 `egg_` Token 签发、SHA-256 摘要入库、即时撤销 | 明文凭证带 `Cache-Control: no-store` 仅返回一次；撤销后 `revoked_at IS NOT NULL` 秒级失效 |
 | **`emotion`** | `EmotionController`, `EmotionService`, `EmotionInteractionRepositoryImpl`, `EmotionTrendAggregator`, `EmotionLabelNormalizer` | 设备情绪事件幂等上报、7 类情绪标签归一化、按年/月/周/日东八区众数趋势聚合 | 原生 `INSERT ... ON CONFLICT DO NOTHING` 规避 PG `25P02` 事务中止；同 `event_id` 篡改内容返 `409` |
-| **`report`** | `DailyReportController`, `DailyReportService`, `DailyReportEntity` | 每日情绪统计与合并型异步 Outbox 状态机（`pending / ready / failed`） | 同日多次写入仅递增 `version` 合并为一次聚合；Redis 宕机后扫 PostgreSQL 部分索引自动追平 |
+| **`report`** | `DailyReportController`, `DailyReportService`, `DailyReportEntity` | 每日情绪统计与合并型异步 Outbox 状态机（`pending / ready / failed`） | 同日多次写入仅递增 `version` 合并为一次聚合；基于 PostgreSQL 部分索引定时扫表追平与指数退避重试 |
 | **`agent`** | 见下方 6 个子模块拆解 | 单轮陪伴、多小人圆桌讨论、语音交互、长期记忆、只读工具与声纹资产库 | 核心复杂域，严格按 **编排 / 领域服务 / 外部能力端口** 分层 |
 
 ### 2.2 `agent` 核心域六大子模块详解

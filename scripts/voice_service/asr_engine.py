@@ -15,17 +15,7 @@ import threading
 from typing import Optional, Tuple
 
 from audio_utils import ensure_16k_mono_wav
-from config import ASR_DEVICE, SENSEVOICE_MODEL_DIR, SENSEVOICE_MODEL_ID, logger
-
-_EMOTION_MAP = {
-    "HAPPY": "happy",
-    "SAD": "sad",
-    "ANGRY": "angry",
-    "NEUTRAL": "neutral",
-    "FEARFUL": "fear",
-    "DISGUSTED": "disgust",
-    "SURPRISED": "surprise",
-}
+from config import ASR_DEVICE, SENSEVOICE_MODEL_DIR, SENSEVOICE_MODEL_ID, load_voice_prompts, logger
 
 
 class SenseVoiceAsrEngine:
@@ -81,15 +71,17 @@ class SenseVoiceAsrEngine:
     @staticmethod
     def parse_sensevoice_output(raw: str) -> Tuple[str, str]:
         """
-        解析 SenseVoice 标签输出，例如：
+        按外置配置 `voice_prompts.json` 的 `asr.emotion_tag_map` 解析 SenseVoice 标签输出，例如：
         '<|zh|><|SAD|><|Speech|><|woitn|>明天答辩好紧张'
         -> ('明天答辩好紧张', 'sad')
         """
-        detected_emotion = "neutral"
+        asr_cfg = load_voice_prompts().get("asr", {})
+        emotion_map = {str(k).upper(): str(v) for k, v in asr_cfg.get("emotion_tag_map", {}).items()}
+        detected_emotion = str(asr_cfg.get("default_emotion", "neutral"))
         for tag in re.findall(r"<\|([A-Za-z_]+)\|>", raw):
             upper = tag.upper()
-            if upper in _EMOTION_MAP:
-                detected_emotion = _EMOTION_MAP[upper]
+            if upper in emotion_map:
+                detected_emotion = emotion_map[upper]
                 break
         clean_text = re.sub(r"<\|[^|]+\|>", "", raw).strip()
         return clean_text, detected_emotion

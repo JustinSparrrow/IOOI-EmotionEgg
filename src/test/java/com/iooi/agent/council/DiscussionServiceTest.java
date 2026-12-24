@@ -12,18 +12,21 @@ import static org.mockito.Mockito.when;
 
 import com.iooi.agent.dto.DiscussionStreamEvents.DiscussionDoneEvent;
 import com.iooi.agent.dto.DiscussionStreamEvents.DiscussionInterruptedEvent;
+import com.iooi.agent.dto.DiscussionStreamEvents.MemoriesRecalledEvent;
 import com.iooi.agent.dto.DiscussionStreamEvents.SpeakerTurnEvent;
 import com.iooi.agent.dto.DiscussionStreamRequest;
+import com.iooi.agent.dto.MemorySearchItemResponse;
 import com.iooi.agent.entity.AgentRunEntity;
 import com.iooi.agent.llm.LlmGateway;
 import com.iooi.agent.llm.LlmStructuredReply;
 import com.iooi.agent.llm.LlmProperties;
 import com.iooi.agent.llm.LlmTurnRequest;
-import com.iooi.agent.repository.AgentMemoryRepository;
 import com.iooi.agent.repository.AgentMessageRepository;
 import com.iooi.agent.repository.AgentRunRepository;
+import com.iooi.agent.service.AgentMemoryService;
 import com.iooi.agent.service.AgentSessionLeaseManager;
 import com.iooi.agent.service.AgentSessionLeaseManager.LeaseToken;
+import com.iooi.agent.service.MemoryExtractionService;
 import com.iooi.agent.service.SafetyGuard;
 import com.iooi.agent.speech.StubSpeechGateway;
 import com.iooi.emotion.repository.EmotionInteractionRepository;
@@ -55,7 +58,8 @@ class DiscussionServiceTest {
     @Mock private UserRepository userRepository;
     @Mock private AgentRunRepository runRepository;
     @Mock private AgentMessageRepository messageRepository;
-    @Mock private AgentMemoryRepository memoryRepository;
+    @Mock private AgentMemoryService memoryService;
+    @Mock private MemoryExtractionService memoryExtractionService;
     @Mock private EmotionInteractionRepository emotionRepository;
 
     private DiscussionEpochRegistry epochRegistry;
@@ -79,7 +83,8 @@ class DiscussionServiceTest {
                 userRepository,
                 runRepository,
                 messageRepository,
-                memoryRepository,
+                memoryService,
+                memoryExtractionService,
                 emotionRepository
         );
     }
@@ -92,7 +97,9 @@ class DiscussionServiceTest {
         when(userRepository.findById(42L))
                 .thenReturn(Optional.of(new UserEntity("alice", "", "hash", OffsetDateTime.now())));
         when(messageRepository.findTop6BySessionIdOrderByCreatedAtDescIdDesc(3L)).thenReturn(List.of());
-        when(memoryRepository.findActiveByUserId(eq(42L), any(), any())).thenReturn(List.of());
+        when(memoryService.recallForDialogue(eq(42L), any(), eq(5))).thenReturn(List.of(
+                new MemorySearchItemResponse(9L, "episodic", "下周二上午九点要毕业答辩", 0.81, MemorySearchItemResponse.STRATEGY_VECTOR)
+        ));
 
         // 模拟：第 1 位怕怕发言 -> 第 2 位乐乐首次偷懒复读怕怕 -> 触发硬锁重生成后给出真正不同视角！
         when(llmGateway.generateCompanionReply(any(LlmTurnRequest.class)))
@@ -128,13 +135,16 @@ class DiscussionServiceTest {
                 }
         );
 
-        assertThat(eventNames).containsExactly("session_started", "speaker_turn", "speaker_turn", "discussion_done");
+        assertThat(eventNames).containsExactly(
+                "session_started", "memories_recalled", "speaker_turn", "speaker_turn", "discussion_done"
+        );
         assertThat(turns).extracting(SpeakerTurnEvent::speakerId).containsExactly("fear", "joy");
         assertThat(turns.get(1).text()).contains("怕怕别光盯着错漏");
         assertThat(doneHolder[0].runId()).isEqualTo(55L);
         assertThat(doneHolder[0].status()).isEqualTo("completed");
-        // 验证第 2 位因复读被硬锁拦下后确实触发了 1 次重生成（共调 LLM 3 次）
+        // 验证第 2 位因复读被硬锁拦下后确实触发了 1 次重生成（共调 LLM 3 次），且完成后异步触发记忆提炼
         verify(llmGateway, times(3)).generateCompanionReply(any(LlmTurnRequest.class));
+        verify(memoryExtractionService).extractAsync(eq(42L), eq(101L), any(), eq("fear"), any());
     }
 
     @Test
@@ -145,7 +155,9 @@ class DiscussionServiceTest {
         when(userRepository.findById(42L))
                 .thenReturn(Optional.of(new UserEntity("alice", "", "hash", OffsetDateTime.now())));
         when(messageRepository.findTop6BySessionIdOrderByCreatedAtDescIdDesc(3L)).thenReturn(List.of());
-        when(memoryRepository.findActiveByUserId(eq(42L), any(), any())).thenReturn(List.of());
+        when(memoryService.recallForDialogue(eq(42L), any(), eq(5))).thenReturn(List.of(
+                new MemorySearchItemResponse(9L, "episodic", "下周二上午九点要毕业答辩", 0.81, MemorySearchItemResponse.STRATEGY_VECTOR)
+        ));
         stubCommitWithRunId(56L);
 
         epochRegistry.advance(3L, 1L);

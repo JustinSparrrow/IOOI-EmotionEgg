@@ -6,6 +6,7 @@ FastAPI HTTP 路由层。
 """
 
 import time
+from typing import List
 import uuid
 
 from fastapi import APIRouter, File, HTTPException, Request, UploadFile
@@ -13,7 +14,8 @@ from fastapi.responses import Response
 from pydantic import BaseModel
 
 from asr_engine import asr_engine
-from config import COSYVOICE_API_URL, DEFAULT_FALLBACK_VOICE, LOG_FILE, logger
+from config import COSYVOICE_API_URL, DEFAULT_FALLBACK_VOICE, EMBEDDING_DEVICE, LOG_FILE, VOICE_PROMPTS_FILE, logger
+from embedding_engine import embedding_engine
 from tts_engine import tts_engine
 
 router = APIRouter()
@@ -35,6 +37,12 @@ class VoiceprintExtractRequest(BaseModel):
     reference_audio_path: str
 
 
+class EmbedRequest(BaseModel):
+    """Java 后端 `HttpEmbeddingGateway` 发来的文本向量化请求体（支持批量编码）。"""
+    texts: List[str]
+    mode: str = "document"
+
+
 def _resolve_trace_id(request: Request) -> str:
     """读取 Java 后端透传的 X-Trace-Id，方便在 iooi-app.log 与 iooi-voice.log 中双向关联排障。"""
     incoming = (request.headers.get("X-Trace-Id") or "").strip()
@@ -46,9 +54,10 @@ async def root():
     return {
         "service": "IOOI EmotionEgg Voice Service",
         "status": "ok",
-        "endpoints": ["/health", "/tts", "/asr"],
+        "endpoints": ["/health", "/tts", "/asr", "/embed", "/voiceprint/extract"],
         "cosyvoice_model_present": tts_engine.is_cosyvoice_present,
         "sensevoice_model_present": asr_engine.is_model_present,
+        "embedding_model_present": embedding_engine.is_model_present,
         "log_file": str(LOG_FILE),
     }
 
@@ -63,6 +72,10 @@ async def health():
         "cosyvoice_remote_endpoint": COSYVOICE_API_URL or None,
         "sensevoice_local_present": asr_engine.is_model_present,
         "sensevoice_loaded": asr_engine.is_loaded,
+        "embedding_local_present": embedding_engine.is_model_present,
+        "embedding_loaded": embedding_engine.is_loaded,
+        "embedding_model": embedding_engine.model_name,
+        "voice_prompts_file": str(VOICE_PROMPTS_FILE),
         "log_file": str(LOG_FILE),
     }
 
@@ -169,6 +182,45 @@ async def extract_voiceprint(req: VoiceprintExtractRequest, request: Request):
     return {
         "voiceprint_path": spk_path,
         "cache_status": status,
+        "cost_ms": elapsed,
+        "trace_id": trace_id,
+    }
+
+
+@router.post("/embed")
+async def embed_texts(req: EmbedRequest, request: Request):
+    """本地 CPU 中文文本向量化接口（默认 BAAI/bge-small-zh-v1.5，512 维，供 pgvector 语义检索使用）。"""
+    trace_id = _resolve_trace_id(request)
+    start_ms = time.perf_counter()
+    cleaned = [t.strip() for t in (req.texts or []) if t and t.strip()]
+    if not cleaned:
+        raise HTTPException(status_code=400, detail="texts must contain at least one non-blank item")
+    if len(cleaned) > 64:
+        raise HTTPException(status_code=400, detail="texts batch size must not exceed 64")
+
+    mode = (req.mode or "document").strip().lower()
+    if mode not in {"document", "query"}:
+        raise HTTPException(status_code=400, detail="mode must be 'document' or 'query'")
+
+    try:
+        vectors, dim = await embedding_engine.embed_texts(cleaned, mode=mode)
+    except RuntimeError as exc:
+        logger.warning("[trace=%s] Embedding unavailable: %s", trace_id, exc)
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except Exception as exc:
+        logger.exception("[trace=%s] Embedding failed: %s", trace_id, exc)
+        raise HTTPException(status_code=500, detail=f"Embedding failed: {exc}") from exc
+
+    elapsed = int((time.perf_counter() - start_ms) * 1000)
+    logger.info(
+        "[trace=%s] Embed ok mode=%s count=%d dim=%d device=%s cost=%dms",
+        trace_id, mode, len(vectors), dim, EMBEDDING_DEVICE, elapsed,
+    )
+    return {
+        "embeddings": vectors,
+        "dimension": dim,
+        "model": embedding_engine.model_name,
+        "device": EMBEDDING_DEVICE,
         "cost_ms": elapsed,
         "trace_id": trace_id,
     }

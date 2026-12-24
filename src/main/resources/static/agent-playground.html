@@ -193,6 +193,97 @@
     .preset-btn:hover { background: rgba(124, 140, 255, 0.14); }
     .preset-btn span { color: var(--muted); display: block; font-size: 11px; margin-top: 2px; }
 
+    /* Stage 4: 长期记忆可视化面板（pgvector 语义检索 + 隐私总开关 + 一键遗忘） */
+    .memory-section {
+      margin-top: 14px;
+      padding-top: 12px;
+      border-top: 1px solid var(--border);
+    }
+    .memory-toolbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      margin-bottom: 8px;
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .memory-actions { display: flex; gap: 5px; align-items: center; }
+    .mini-btn {
+      border: 1px solid var(--border);
+      background: rgba(255, 255, 255, 0.05);
+      color: var(--text);
+      border-radius: 8px;
+      padding: 4px 8px;
+      font-size: 11px;
+      cursor: pointer;
+    }
+    .mini-btn:hover { background: rgba(124, 140, 255, 0.2); }
+    .mini-btn.paused { border-color: rgba(255, 184, 77, 0.5); color: var(--warn); }
+    .mini-btn.active-on { border-color: rgba(58, 210, 159, 0.45); color: var(--ok); }
+    .memory-row { display: flex; gap: 5px; margin-bottom: 7px; }
+    .memory-row input, .memory-row select {
+      background: var(--panel-soft);
+      border: 1px solid var(--border);
+      color: var(--text);
+      border-radius: 8px;
+      padding: 5px 8px;
+      font-size: 11px;
+      outline: none;
+    }
+    .memory-row input { flex: 1; min-width: 0; }
+    .memory-list {
+      max-height: 175px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .memory-item {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 6px;
+      padding: 7px 8px;
+      border-radius: 10px;
+      background: rgba(255, 255, 255, 0.04);
+      border: 1px solid var(--border);
+      font-size: 11px;
+      line-height: 1.45;
+    }
+    .memory-tag {
+      display: inline-block;
+      padding: 1px 6px;
+      border-radius: 999px;
+      font-size: 10px;
+      margin-right: 4px;
+      font-weight: 600;
+    }
+    .memory-tag.pref { background: rgba(100, 181, 246, 0.22); color: #90caf9; }
+    .memory-tag.epi { background: rgba(179, 136, 255, 0.22); color: #d1b3ff; }
+    .memory-tag.sim { background: rgba(58, 210, 159, 0.2); color: var(--ok); }
+    .memory-del {
+      border: none;
+      background: transparent;
+      color: var(--muted);
+      cursor: pointer;
+      font-size: 13px;
+      padding: 0 3px;
+      line-height: 1;
+    }
+    .memory-del:hover { color: var(--danger); }
+    .msg.memory-recall-msg {
+      align-self: center;
+      max-width: 92%;
+      background: rgba(58, 210, 159, 0.1);
+      border: 1px solid rgba(58, 210, 159, 0.28);
+      font-size: 12px;
+      color: #c5f7e6;
+      padding: 7px 12px;
+      border-radius: 12px;
+      line-height: 1.5;
+    }
+
     /* 右侧剧场区 */
     .chat-card {
       display: flex;
@@ -360,6 +451,33 @@
           🛡️ 触发安全护栏 <span>毫秒级短路 safety_guard，不调大模型</span>
         </button>
       </div>
+
+      <!-- Stage 4: 长期记忆可视化面板（pgvector 语义检索 + 自动提炼 + 隐私开关） -->
+      <div class="memory-section">
+        <div class="memory-toolbar">
+          <span>🧠 长期记忆 <code id="memoryVecStat" style="font-size:10px; color:var(--ok);">-</code></span>
+          <div class="memory-actions">
+            <button id="memoryPauseBtn" class="mini-btn active-on" title="切换是否允许自动记忆与对话召回" onclick="toggleMemoryPaused()">记忆开启</button>
+            <button class="mini-btn" title="刷新记忆列表" onclick="loadMemories()">↻</button>
+          </div>
+        </div>
+        <div class="memory-row">
+          <input id="memorySearchInput" type="text" placeholder="pgvector 语义检索测试（回车搜索）" onkeydown="if(event.key==='Enter') searchMemories()" />
+          <button class="mini-btn" onclick="searchMemories()">🔍</button>
+          <button class="mini-btn" title="返回全部记忆" onclick="clearMemorySearch()">全部</button>
+        </div>
+        <div class="memory-row">
+          <select id="memoryTypeSelect" title="记忆类型">
+            <option value="preference">偏好</option>
+            <option value="episodic">30天近况</option>
+          </select>
+          <input id="memoryAddInput" type="text" placeholder="手动记一条偏好/近况..." onkeydown="if(event.key==='Enter') addMemoryManually()" />
+          <button class="mini-btn" onclick="addMemoryManually()">+记</button>
+        </div>
+        <div id="memoryList" class="memory-list">
+          <div style="font-size:11px; color:var(--muted);">点击上方「一键就绪」后，对话会自动提炼并向量化长期记忆</div>
+        </div>
+      </div>
     </div>
 
     <!-- 右侧：实时 SSE 讨论区 -->
@@ -420,6 +538,7 @@
     let preferredSpeaker = null;
     let currentAbortController = null;
     let currentEpoch = 0;
+    let memoryPausedState = false;
     let state = loadState();
 
     // 顺序音频播报队列：按小人接力顺序依次出声；一旦 Barge-In 打断立刻停播清空！
@@ -562,6 +681,7 @@
         saveState();
         clearEmptyTip();
         appendSysMsg(`✅ 已自动绑定设备 #${state.deviceId}（账号 ${username}），可以开始多小人讨论啦！`);
+        loadMemories();
       } catch (err) {
         alert(err.message || String(err));
       } finally {
@@ -770,6 +890,8 @@
       } else if (eventName === "session_started") {
         currentEpoch = payload.epoch;
         document.getElementById("epochBadge").textContent = `Epoch #${payload.epoch}`;
+      } else if (eventName === "memories_recalled") {
+        appendRecalledMemories(payload.memories || []);
       } else if (eventName === "speaker_turn") {
         appendSpeakerTurn(payload);
       } else if (eventName === "speaker_audio") {
@@ -780,6 +902,8 @@
         const toolsInfo = (payload.tools || []).map(t => `🔧${t.name}(${t.duration_ms}ms)`).join(" ");
         appendSysMsg(`💬 本轮接力结束（run #${payload.run_id || "-"} · ${payload.status}${toolsInfo ? " · " + toolsInfo : ""}）— 话筒交回给你啦`);
         document.getElementById("currentSpeaker").textContent = "等你插话中…";
+        // 对话落库后异步提炼长期记忆需要 ~1-2 秒，延迟刷新记忆面板即时展示新记住的内容
+        if (state.userJwt) setTimeout(() => loadMemories(), 2400);
       } else if (eventName === "discussion_interrupted") {
         appendSysMsg(`⚡ Epoch #${payload.epoch} 已被你的新插话（Epoch #${payload.superseded_by}）平滑接管`);
       }
@@ -871,8 +995,141 @@
       }
     }
 
+    // ================= Stage 4: 长期记忆可视化面板（pgvector 语义检索 + 隐私控制） =================
+    function appendRecalledMemories(items) {
+      if (!items || !items.length) return;
+      clearEmptyTip();
+      const box = document.getElementById("messages");
+      const div = document.createElement("div");
+      div.className = "msg memory-recall-msg";
+      const chips = items.map(m => {
+        const simLabel = (m.strategy === "vector" && m.similarity > 0)
+          ? `[语义 ${Number(m.similarity).toFixed(2)}] `
+          : "[近期] ";
+        return `• ${simLabel}${escapeHtml(m.content)}`;
+      }).join("<br />");
+      div.innerHTML = `<strong>🧠 本轮唤醒长期记忆（${items.length} 条）</strong><br />${chips}`;
+      box.appendChild(div);
+      box.scrollTop = box.scrollHeight;
+    }
+
+    async function loadMemories() {
+      const listEl = document.getElementById("memoryList");
+      if (!state.userJwt) {
+        listEl.innerHTML = `<div style="font-size:11px; color:var(--muted);">点击上方「一键就绪」后自动加载当前账号的长期记忆</div>`;
+        return;
+      }
+      try {
+        const [prefRes, listRes] = await Promise.all([
+          api("GET", "/api/agent/memory-preference", undefined, state.userJwt),
+          api("GET", "/api/agent/memories", undefined, state.userJwt)
+        ]);
+        if (prefRes.status === 200 && prefRes.data) {
+          memoryPausedState = !!prefRes.data.paused;
+          renderMemoryPrefUi(prefRes.data);
+        }
+        if (listRes.status === 200 && Array.isArray(listRes.data)) {
+          renderMemoryList(listRes.data, false);
+        }
+      } catch (err) {
+        listEl.innerHTML = `<div style="font-size:11px; color:var(--warn);">加载记忆失败：${escapeHtml(err.message || String(err))}</div>`;
+      }
+    }
+
+    function renderMemoryPrefUi(pref) {
+      const stat = document.getElementById("memoryVecStat");
+      const btn = document.getElementById("memoryPauseBtn");
+      stat.textContent = `${pref.embedded_count ?? 0}/${pref.active_count ?? 0} 向量`;
+      stat.title = `向量网关: ${pref.embedding_provider || "-"} (${pref.embedding_dimension || 512}维)`;
+      if (memoryPausedState) {
+        btn.textContent = "已暂停记忆";
+        btn.classList.remove("active-on");
+        btn.classList.add("paused");
+      } else {
+        btn.textContent = "记忆开启";
+        btn.classList.remove("paused");
+        btn.classList.add("active-on");
+      }
+    }
+
+    function renderMemoryList(items, isSearchResult) {
+      const listEl = document.getElementById("memoryList");
+      if (!items || !items.length) {
+        listEl.innerHTML = `<div style="font-size:11px; color:var(--muted);">${isSearchResult ? "未检索到相关记忆" : "暂无长期记忆，聊几句个人偏好或近期安排试试～"}</div>`;
+        return;
+      }
+      listEl.innerHTML = "";
+      items.forEach(item => {
+        const row = document.createElement("div");
+        row.className = "memory-item";
+        const isPref = item.memory_type === "preference";
+        const typeTag = isPref
+          ? `<span class="memory-tag pref">偏好</span>`
+          : `<span class="memory-tag epi">近况</span>`;
+        const simTag = (isSearchResult && item.strategy === "vector" && item.similarity > 0)
+          ? `<span class="memory-tag sim">${Number(item.similarity).toFixed(2)}</span>`
+          : "";
+        row.innerHTML = `
+          <div style="flex:1; min-width:0; word-break:break-word;">
+            ${typeTag}${simTag}${escapeHtml(item.content)}
+          </div>
+          <button class="memory-del" title="遗忘这条记忆" onclick="forgetMemory(${item.id})">×</button>
+        `;
+        listEl.appendChild(row);
+      });
+    }
+
+    async function searchMemories() {
+      if (!state.userJwt) return alert("请先点击「一键就绪」");
+      const q = document.getElementById("memorySearchInput").value.trim();
+      if (!q) return loadMemories();
+      const res = await api("GET", `/api/agent/memories/search?q=${encodeURIComponent(q)}&topK=5`, undefined, state.userJwt);
+      if (res.status === 200 && Array.isArray(res.data)) {
+        renderMemoryList(res.data, true);
+      }
+    }
+
+    function clearMemorySearch() {
+      document.getElementById("memorySearchInput").value = "";
+      loadMemories();
+    }
+
+    async function addMemoryManually() {
+      if (!state.userJwt) return alert("请先点击「一键就绪」");
+      const input = document.getElementById("memoryAddInput");
+      const content = input.value.trim();
+      if (!content) return;
+      const memoryType = document.getElementById("memoryTypeSelect").value || "preference";
+      const res = await api("POST", "/api/agent/memories", { content, memory_type: memoryType }, state.userJwt);
+      if (res.status === 201) {
+        input.value = "";
+        loadMemories();
+      } else {
+        alert("写入失败: " + JSON.stringify(res.data));
+      }
+    }
+
+    async function forgetMemory(id) {
+      if (!state.userJwt) return;
+      const res = await api("DELETE", `/api/agent/memories/${id}`, undefined, state.userJwt);
+      if (res.status === 204) {
+        loadMemories();
+      }
+    }
+
+    async function toggleMemoryPaused() {
+      if (!state.userJwt) return alert("请先点击「一键就绪」");
+      const nextPaused = !memoryPausedState;
+      const res = await api("PUT", "/api/agent/memory-preference", { paused: nextPaused }, state.userJwt);
+      if (res.status === 204) {
+        memoryPausedState = nextPaused;
+        loadMemories();
+      }
+    }
+
     renderStatus();
     loadRoster();
+    if (state.userJwt) loadMemories();
   </script>
 </body>
 </html>

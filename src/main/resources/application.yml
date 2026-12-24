@@ -64,6 +64,9 @@ spring:
           temperature: ${LLM_TEMPERATURE:0.7}
           # 单次输出最大 Token 上限（既控制树莓派语音精简，也防止单次生成失控）
           max-tokens: ${LLM_MAX_TOKENS:300}
+          # 强制 OpenAI 兼容协议 JSON Mode，根治模型偶尔漏写花括号触发 invalid_output 降级
+          response-format:
+            type: JSON_OBJECT
 
 server:
   port: ${SERVER_PORT:18080}
@@ -88,6 +91,19 @@ app:
     provider: ${SPEECH_PROVIDER:http}
     base-url: ${SPEECH_BASE_URL:http://127.0.0.1:18090}
     timeout-seconds: ${SPEECH_TIMEOUT_SECONDS:60}
+  embedding:
+    # http: 复用本地 Python 微服务 POST /embed（CPU 跑 bge-small-zh-v1.5，0 显存 0 费用）
+    # openai-compatible: 切到硅基流动/百炼/OpenAI 标准 /v1/embeddings；stub: 离线确定性哈希向量
+    provider: ${EMBEDDING_PROVIDER:http}
+    base-url: ${EMBEDDING_BASE_URL:${SPEECH_BASE_URL:http://127.0.0.1:18090}}
+    api-key: ${EMBEDDING_API_KEY:}
+    model: ${EMBEDDING_MODEL:bge-small-zh-v1.5}
+    dimension: ${EMBEDDING_DIMENSION:512}
+    timeout-seconds: ${EMBEDDING_TIMEOUT_SECONDS:10}
+    similarity-threshold: ${EMBEDDING_SIMILARITY_THRESHOLD:0.35}
+    dedup-threshold: ${EMBEDDING_DEDUP_THRESHOLD:0.86}
+    recall-top-k: ${EMBEDDING_RECALL_TOP_K:5}
+    auto-extract-enabled: ${MEMORY_AUTO_EXTRACT_ENABLED:true}
 
 # Spring Boot Actuator：仅暴露基础健康与元信息端点
 management:

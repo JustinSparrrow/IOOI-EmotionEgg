@@ -6,9 +6,8 @@ name: iooi-emotion-egg-java
 
 services:
   db:
-    # 阶段 1-3 默认复用本机已缓存的 postgres:16-alpine 实现秒级启动；
-    # 阶段 4 启用向量检索时将 PG_IMAGE 设为 pgvector/pgvector:pg16 即可。
-    image: ${PG_IMAGE:-postgres:16-alpine}
+    # 阶段 4 起默认启用 pgvector/pgvector:pg16，原生支持 vector 列与 HNSW 余弦相似度向量索引。
+    image: ${PG_IMAGE:-pgvector/pgvector:pg16}
     container_name: iooi-java-db
     restart: unless-stopped
     environment:

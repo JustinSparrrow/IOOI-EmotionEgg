@@ -4,12 +4,13 @@ import com.iooi.agent.dto.AgentTurnResponse.ToolCallItem;
 import com.iooi.agent.dto.DiscussionStreamEvents.AsrResultEvent;
 import com.iooi.agent.dto.DiscussionStreamEvents.DiscussionDoneEvent;
 import com.iooi.agent.dto.DiscussionStreamEvents.DiscussionInterruptedEvent;
+import com.iooi.agent.dto.DiscussionStreamEvents.MemoriesRecalledEvent;
 import com.iooi.agent.dto.DiscussionStreamEvents.SessionStartedEvent;
 import com.iooi.agent.dto.DiscussionStreamEvents.SpeakerAudioEvent;
 import com.iooi.agent.dto.DiscussionStreamEvents.SpeakerTurnEvent;
 import com.iooi.agent.dto.DiscussionStreamEvents.SpeakerTurnEvent.VoiceCue;
 import com.iooi.agent.dto.DiscussionStreamRequest;
-import com.iooi.agent.entity.AgentMemoryEntity;
+import com.iooi.agent.dto.MemorySearchItemResponse;
 import com.iooi.agent.entity.AgentMessageEntity;
 import com.iooi.agent.entity.AgentRunEntity;
 import com.iooi.agent.llm.HardwareAssetWhitelist;
@@ -19,14 +20,15 @@ import com.iooi.agent.llm.LlmProperties;
 import com.iooi.agent.llm.LlmStructuredReply;
 import com.iooi.agent.llm.LlmTurnRequest;
 import com.iooi.agent.llm.LlmTurnRequest.HistoryMessage;
-import com.iooi.agent.repository.AgentMemoryRepository;
 import com.iooi.agent.repository.AgentMessageRepository;
 import com.iooi.agent.repository.AgentRunRepository;
+import com.iooi.agent.service.AgentMemoryService;
 import com.iooi.agent.service.AgentReadOnlyTools;
 import com.iooi.agent.service.AgentSessionLeaseManager;
 import com.iooi.agent.service.AgentSessionLeaseManager.LeaseToken;
 import com.iooi.agent.service.AgentSessionLeaseManager.ToolAuditRecord;
 import com.iooi.agent.service.AgentTurnService;
+import com.iooi.agent.service.MemoryExtractionService;
 import com.iooi.agent.service.SafetyGuard;
 import com.iooi.agent.speech.SpeechGateway;
 import com.iooi.agent.speech.SpeechGateway.SynthesizedAudio;
@@ -54,7 +56,6 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BiConsumer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
@@ -92,7 +93,8 @@ public class DiscussionService {
     private final UserRepository userRepository;
     private final AgentRunRepository runRepository;
     private final AgentMessageRepository messageRepository;
-    private final AgentMemoryRepository memoryRepository;
+    private final AgentMemoryService memoryService;
+    private final MemoryExtractionService memoryExtractionService;
     private final EmotionInteractionRepository emotionRepository;
 
     // 独立异步线程池执行 SSE 讨论流，避免阻塞 Tomcat HTTP 接收线程
@@ -112,7 +114,8 @@ public class DiscussionService {
             UserRepository userRepository,
             AgentRunRepository runRepository,
             AgentMessageRepository messageRepository,
-            AgentMemoryRepository memoryRepository,
+            AgentMemoryService memoryService,
+            MemoryExtractionService memoryExtractionService,
             EmotionInteractionRepository emotionRepository
     ) {
         this.emotionService = emotionService;
@@ -128,7 +131,8 @@ public class DiscussionService {
         this.userRepository = userRepository;
         this.runRepository = runRepository;
         this.messageRepository = messageRepository;
-        this.memoryRepository = memoryRepository;
+        this.memoryService = memoryService;
+        this.memoryExtractionService = memoryExtractionService;
         this.emotionRepository = emotionRepository;
     }
 
@@ -335,16 +339,24 @@ public class DiscussionService {
             return;
         }
 
-        // 读取隐私开关、连续对话历史（保留用户此前补充的话与已听过的小人发言）与未过期记忆
+        // 读取隐私开关、连续对话历史（保留用户此前补充的话与已听过的小人发言）与 pgvector 语义召回记忆
         boolean memoryPaused = userRepository.findById(userId)
                 .map(UserEntity::isMemoryPaused)
                 .orElse(false);
         List<HistoryMessage> baseHistory = loadRecentHistory(lease.sessionId());
-        List<String> activeMemories = memoryPaused ? List.of() : loadActiveMemories(userId, now);
+        List<MemorySearchItemResponse> recalledMemories = memoryPaused
+                ? List.of()
+                : memoryService.recallForDialogue(userId, userText, 5);
+        if (!recalledMemories.isEmpty()) {
+            eventSink.accept("memories_recalled", new MemoriesRecalledEvent(lease.leaseVersion(), recalledMemories));
+        }
+        List<String> activeMemories = recalledMemories.stream()
+                .map(MemorySearchItemResponse::content)
+                .toList();
 
         boolean mountTools = shouldMountTools(userText);
         AgentReadOnlyTools toolsObj = mountTools
-                ? new AgentReadOnlyTools(userId, memoryPaused, emotionRepository, memoryRepository)
+                ? new AgentReadOnlyTools(userId, memoryPaused, emotionRepository, memoryService)
                 : null;
 
         List<SpeakerTurnEvent> spokenTurns = new ArrayList<>();
@@ -448,6 +460,10 @@ public class DiscussionService {
         AgentRunEntity saved = leaseManager.commitDiscussionWithFencing(
                 lease, finalRun, userText, taggedMessages, toolAudits, true
         );
+        // 正常落库后异步触发后台长期记忆提炼与语义去重（不阻塞 SSE 结束事件）
+        if (!memoryPaused) {
+            memoryExtractionService.extractAsync(userId, interactionId, userText, normalizedEmotion, combinedReply);
+        }
         List<ToolCallItem> toolItems = toolAudits.stream()
                 .map(a -> new ToolCallItem(a.name(), a.status(), a.durationMs()))
                 .toList();
@@ -600,19 +616,19 @@ public class DiscussionService {
         return switch (role.id()) {
             case "joy" -> turnIndex == 0
                     ? "哇！先别光盯着压力看呀，你都走到这一步已经超棒了，咱们先把最容易搞定的一小块拿下怎么样？"
-                    : prevName + "你别老把气氛搞得那么紧张嘛！你看 TA 明明一直在往前推进，咱们先挑个小突破口开干就顺了！";
+                    : prevName + "你别老把气氛搞得那么紧张嘛！你看人家明明一直在往前推进，咱们先挑个小突破口开干就顺了！";
             case "sadness" -> turnIndex == 0
                     ? "听起来真的好累呀……不想立刻打起精神也没关系，我先静静陪你缓一会儿。"
-                    : prevName + "你先慢一点啦，TA 这会儿肯定已经撑很久了，先允许自己歇两分钟再想办法吧。";
+                    : prevName + "你先慢一点啦，人家这会儿肯定已经撑很久了，先允许自己歇两分钟再想办法吧。";
             case "anger" -> turnIndex == 0
                     ? "这也太让人窝火了吧！明明你已经够努力了，凭什么还得受这股闷气，想吐槽就痛快说出来！"
                     : prevName + "说得太客气了！这事本来就不该全怪你，先把不爽发泄出来才有力气继续干！";
             case "fear" -> turnIndex == 0
                     ? "等等等等！先别急，咱们先把最容易出岔子的那个关键点单独检查一遍，确认没漏洞心里才踏实！"
-                    : "话是这么说啦" + prevName + "，不过咱们顺手列个 3 分钟检查清单留个备份总没错吧？";
+                    : "话是这么说啦" + prevName + "，不过咱们顺手列个三分钟检查清单留个备份总没错吧？";
             case "disgust" -> turnIndex == 0
                     ? "咦，这种又费神又没回报的烂摊子也值得你纠结这么久呀？先挑体面又省力的办法解决掉算啦！"
-                    : "行吧行吧" + prevName + "，看在 TA 这么认真的份上我就附议一半，但下次可别再委屈自己接这种糟心活咯！";
+                    : "行吧行吧" + prevName + "，看在人家这么认真的份上我就附议一半，但下次可别再委屈自己接这种糟心活咯！";
             default -> turnIndex == 0
                     ? "我听到你说的「" + abbreviate(userText) + "」啦，咱们一起聊聊看？"
                     : "听完" + prevName + "的话，我也觉得可以从另一个角度看看，你现在最在意哪一点呀？";
@@ -660,13 +676,6 @@ public class DiscussionService {
         Collections.reverse(recentDesc);
         return recentDesc.stream()
                 .map(m -> new HistoryMessage(m.getRole(), m.getContent()))
-                .toList();
-    }
-
-    private List<String> loadActiveMemories(Long userId, OffsetDateTime now) {
-        return memoryRepository.findActiveByUserId(userId, now, PageRequest.of(0, 5))
-                .stream()
-                .map(AgentMemoryEntity::getContent)
                 .toList();
     }
 

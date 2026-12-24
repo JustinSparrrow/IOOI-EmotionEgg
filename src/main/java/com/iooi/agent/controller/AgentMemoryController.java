@@ -3,6 +3,9 @@ package com.iooi.agent.controller;
 import com.iooi.agent.dto.CreateMemoryRequest;
 import com.iooi.agent.dto.MemoryItemResponse;
 import com.iooi.agent.dto.MemoryPreferenceRequest;
+import com.iooi.agent.dto.MemoryPreferenceResponse;
+import com.iooi.agent.dto.MemoryReindexResponse;
+import com.iooi.agent.dto.MemorySearchItemResponse;
 import com.iooi.agent.service.AgentMemoryService;
 import com.iooi.common.security.UserPrincipal;
 import com.iooi.common.web.ApiException;
@@ -17,10 +20,11 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * 长期记忆与隐私偏好控制接口（对应 docs/API.md §3.2，全部由用户 JWT {@code ROLE_USER} 保护）。
+ * 长期记忆、pgvector 语义检索与隐私偏好控制接口（对应 docs/API.md §3.2，全部由用户 JWT {@code ROLE_USER} 保护）。
  */
 @RestController
 public class AgentMemoryController {
@@ -40,7 +44,19 @@ public class AgentMemoryController {
     }
 
     /**
-     * 手动写入一条长期记忆（返回 {@code 201 Created}）。
+     * 按语义相似度（pgvector 余弦检索）搜索当前用户的有效长期记忆。
+     */
+    @GetMapping("/api/agent/memories/search")
+    public List<MemorySearchItemResponse> searchMemories(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @RequestParam(name = "q", defaultValue = "") String query,
+            @RequestParam(name = "topK", defaultValue = "5") int topK
+    ) {
+        return memoryService.searchActiveMemories(requireUserId(principal), query, topK);
+    }
+
+    /**
+     * 手动写入一条长期记忆（返回 {@code 201 Created}，自动完成向量化入库）。
      */
     @PostMapping("/api/agent/memories")
     public ResponseEntity<MemoryItemResponse> createMemory(
@@ -49,6 +65,14 @@ public class AgentMemoryController {
     ) {
         MemoryItemResponse created = memoryService.createMemory(requireUserId(principal), req);
         return ResponseEntity.status(HttpStatus.CREATED).body(created);
+    }
+
+    /**
+     * 为尚未生成向量的历史有效记忆执行增量向量回填。
+     */
+    @PostMapping("/api/agent/memories/reindex")
+    public MemoryReindexResponse reindexMemories(@AuthenticationPrincipal UserPrincipal principal) {
+        return memoryService.reindexMissingEmbeddings(requireUserId(principal));
     }
 
     /**
@@ -61,6 +85,14 @@ public class AgentMemoryController {
     ) {
         memoryService.deleteMemory(requireUserId(principal), memoryId);
         return ResponseEntity.noContent().build();
+    }
+
+    /**
+     * 查询当前用户的自动记忆隐私开关状态与向量覆盖统计。
+     */
+    @GetMapping("/api/agent/memory-preference")
+    public MemoryPreferenceResponse getPreference(@AuthenticationPrincipal UserPrincipal principal) {
+        return memoryService.getMemoryPreference(requireUserId(principal));
     }
 
     /**

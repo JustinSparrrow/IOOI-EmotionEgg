@@ -44,6 +44,7 @@ def main():
     targets = [
         ("iic/SenseVoiceSmall", models_root / "SenseVoiceSmall"),
         ("iic/CosyVoice2-0.5B", models_root / "CosyVoice2-0.5B"),
+        ("BAAI/bge-small-zh-v1.5", models_root / "bge-small-zh-v1.5"),
     ]
     for model_id, local_dir in targets:
         print(f"\n>>> Downloading {model_id} -> {local_dir} ...")

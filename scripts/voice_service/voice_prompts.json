@@ -1,0 +1,52 @@
+{
+  "_comment": "IOOI 情绪蛋语音微服务外置情绪与语气指令配置（修改保存后热更新生效，无需重启语音服务或重新加载大模型）。如需指向自定义文件，可在项目根目录 .env 中设置 VOICE_PROMPTS_CONFIG。",
+  "tts": {
+    "default_fallback_voice": "zh-CN-XiaoxiaoNeural",
+    "default_instruct": "用自然亲切的语气说",
+    "instruct_suffix": "<|endofprompt|>",
+    "low_priority_tones": [
+      "warm",
+      "neutral"
+    ],
+    "zh_tone_template": "用{tone}的语气说",
+    "zh_passthrough_prefixes": [
+      "用",
+      "请"
+    ],
+    "reference_max_seconds": 8,
+    "speed_min": 0.7,
+    "speed_max": 1.5,
+    "instruct_map": {
+      "energetic": "用开心雀跃的语气说",
+      "happy": "用开心带笑意的语气说",
+      "empathetic": "用温柔心疼的语气慢速说",
+      "sad": "用悲伤委屈的语气慢速说",
+      "bold": "用激动直率的语气说",
+      "angry": "用愤怒不满的语气快速说",
+      "cautious": "用紧张小心翼翼的语气说",
+      "fear": "用害怕慌张的语气说",
+      "sassy": "用傲娇嫌弃的语气吐槽说",
+      "disgust": "用嫌弃无奈的语气说",
+      "surprise": "用非常惊讶的语气说",
+      "warm": "用温和亲切的语气说",
+      "neutral": "用自然平静的语气说"
+    }
+  },
+  "asr": {
+    "default_emotion": "neutral",
+    "emotion_tag_map": {
+      "HAPPY": "happy",
+      "SAD": "sad",
+      "ANGRY": "angry",
+      "NEUTRAL": "neutral",
+      "FEARFUL": "fear",
+      "DISGUSTED": "disgust",
+      "SURPRISED": "surprise"
+    }
+  },
+  "embedding": {
+    "dimension": 512,
+    "max_length": 512,
+    "query_instruction": "为这个句子生成表示以用于检索相关文章："
+  }
+}

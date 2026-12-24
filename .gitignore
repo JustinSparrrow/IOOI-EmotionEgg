@@ -46,6 +46,9 @@ logs/
 ### Mutable Runtime Data (Agents edits & voice cloning samples) ###
 data/
 
+### Personal Study Notes (kept locally, not tracked in Git) ###
+docs/LEARNING_NOTES.md
+
 ### Local Large AI Model Weights (GitHub 100MB limit; download via scripts/voice_service/download_models.py) ###
 models/*
 !models/README.md

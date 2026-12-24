@@ -1,5 +1,6 @@
 package com.iooi.agent.service;
 
+import com.iooi.agent.dto.MemorySearchItemResponse;
 import com.iooi.agent.entity.AgentMemoryEntity;
 import com.iooi.agent.entity.AgentToolCallEntity;
 import com.iooi.agent.repository.AgentMemoryRepository;
@@ -10,8 +11,11 @@ import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
+import java.util.Locale;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.function.BiFunction;
 import org.springframework.ai.tool.annotation.Tool;
+import org.springframework.ai.tool.annotation.ToolParam;
 import org.springframework.data.domain.PageRequest;
 
 /**
@@ -20,7 +24,8 @@ import org.springframework.data.domain.PageRequest;
  * <p>安全与隐私双保障：
  * <ul>
  *   <li>{@code userId} 由后端闭包注入，大模型既看不到也不能修改，彻底杜绝 Prompt 注入导致的跨用户越权查数；</li>
- *   <li>所有工具严格只读，每次调用自动计时并把脱敏审计条目写入 {@code auditLog}（仅记名称/状态/耗时）。</li>
+ *   <li>所有工具严格只读，每次调用自动计时并把脱敏审计条目写入 {@code auditLog}（仅记名称/状态/耗时）；</li>
+ *   <li>Stage 4 起 {@code query_user_memories} 支持传入语义查询词直连 pgvector 向量检索。</li>
  * </ul>
  */
 public class AgentReadOnlyTools {
@@ -34,9 +39,27 @@ public class AgentReadOnlyTools {
     private final Long userId;
     private final boolean memoryPaused;
     private final EmotionInteractionRepository emotionRepository;
-    private final AgentMemoryRepository memoryRepository;
+    private final BiFunction<String, Integer, List<MemorySearchItemResponse>> memorySearcher;
     private final List<ToolAuditRecord> auditLog = new CopyOnWriteArrayList<>();
 
+    /**
+     * Stage 4 主构造器：注入支持 pgvector 语义检索的 {@link AgentMemoryService}。
+     */
+    public AgentReadOnlyTools(
+            Long userId,
+            boolean memoryPaused,
+            EmotionInteractionRepository emotionRepository,
+            AgentMemoryService memoryService
+    ) {
+        this.userId = userId;
+        this.memoryPaused = memoryPaused;
+        this.emotionRepository = emotionRepository;
+        this.memorySearcher = (query, topK) -> memoryService.searchActiveMemories(userId, query, topK);
+    }
+
+    /**
+     * 兼容构造器（供轻量单元测试直接传入仓储，无向量服务时回退按时间倒序查询）。
+     */
     public AgentReadOnlyTools(
             Long userId,
             boolean memoryPaused,
@@ -46,7 +69,14 @@ public class AgentReadOnlyTools {
         this.userId = userId;
         this.memoryPaused = memoryPaused;
         this.emotionRepository = emotionRepository;
-        this.memoryRepository = memoryRepository;
+        this.memorySearcher = (query, topK) -> memoryRepository.findActiveByUserId(
+                        userId, OffsetDateTime.now(SHANGHAI), PageRequest.of(0, topK)
+                ).stream()
+                .map(m -> new MemorySearchItemResponse(
+                        m.getId(), m.getMemoryType(), m.getContent(), 0.0,
+                        MemorySearchItemResponse.STRATEGY_RECENT_FALLBACK
+                ))
+                .toList();
     }
 
     @Tool(name = TOOL_RECENT_EMOTIONS, description = "查询当前用户最近 5 条历史情绪交互记录（按时间倒序），用于回答近期情绪变化问题")
@@ -75,24 +105,30 @@ public class AgentReadOnlyTools {
         }
     }
 
-    @Tool(name = TOOL_USER_MEMORIES, description = "查询当前用户未过期的长期偏好与情景记忆，帮助给出更贴心的陪伴回应")
-    public String queryUserMemories() {
+    @Tool(name = TOOL_USER_MEMORIES, description = "按语义关键词检索当前用户未过期的长期偏好与情景记忆，帮助给出更贴心的陪伴回应")
+    public String queryUserMemories(
+            @ToolParam(description = "可选语义检索关键词或话题（例如'答辩'、'饮食偏好'）；留空则返回近期记忆", required = false)
+            String query
+    ) {
         long startNs = System.nanoTime();
         try {
             if (memoryPaused) {
                 recordAudit(TOOL_USER_MEMORIES, AgentToolCallEntity.STATUS_OK, startNs);
                 return "用户已开启记忆隐私暂停，当前不可读取长期记忆。";
             }
-            List<AgentMemoryEntity> memories = memoryRepository.findActiveByUserId(
-                    userId, OffsetDateTime.now(SHANGHAI), PageRequest.of(0, 5)
-            );
+            List<MemorySearchItemResponse> memories = memorySearcher.apply(query == null ? "" : query.trim(), 5);
             String result;
             if (memories.isEmpty()) {
                 result = "暂无长期记忆。";
             } else {
                 StringBuilder sb = new StringBuilder();
-                for (AgentMemoryEntity m : memories) {
-                    sb.append("- ").append(m.getContent()).append("\n");
+                for (MemorySearchItemResponse m : memories) {
+                    String typeTag = AgentMemoryEntity.TYPE_PREFERENCE.equals(m.memoryType()) ? "偏好" : "近况";
+                    if (MemorySearchItemResponse.STRATEGY_VECTOR.equals(m.strategy()) && m.similarity() > 0.0) {
+                        sb.append(String.format(Locale.ROOT, "- [%s|相关度%.2f] %s\n", typeTag, m.similarity(), m.content()));
+                    } else {
+                        sb.append(String.format("- [%s] %s\n", typeTag, m.content()));
+                    }
                 }
                 result = sb.toString().trim();
             }

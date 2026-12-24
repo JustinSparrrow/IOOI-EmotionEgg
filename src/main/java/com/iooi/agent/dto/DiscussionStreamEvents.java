@@ -35,6 +35,14 @@ public final class DiscussionStreamEvents {
     ) {}
 
     /**
+     * 事件 1b ({@code memories_recalled})：本轮通过 pgvector 语义检索唤醒的长期记忆列表（供前端展示与调试）。
+     */
+    public record MemoriesRecalledEvent(
+            long epoch,
+            List<MemorySearchItemResponse> memories
+    ) {}
+
+    /**
      * 事件 2 ({@code speaker_turn})：单条小人发言 + 树莓派一体化硬件演出指令（灯色、动画、TTS 音色）。
      */
     public record SpeakerTurnEvent(

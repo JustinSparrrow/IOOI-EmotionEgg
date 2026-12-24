@@ -3,7 +3,10 @@ package com.iooi.agent.llm;
 import java.net.SocketTimeoutException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.concurrent.TimeoutException;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
@@ -19,6 +22,7 @@ import tools.jackson.databind.ObjectMapper;
  */
 public class SpringAiChatLlmGateway implements LlmGateway {
 
+    private static final Logger log = LoggerFactory.getLogger(SpringAiChatLlmGateway.class);
     private static final String DEFAULT_PERSONA = "cheerful_egg";
     private static final String DEFAULT_TONE = "warm";
 
@@ -79,6 +83,25 @@ public class SpringAiChatLlmGateway implements LlmGateway {
     }
 
     @Override
+    public Optional<String> completeJsonPrompt(String systemPrompt, String userContent, double temperature) {
+        try {
+            String rawContent = chatClient.prompt()
+                    .system(systemPrompt)
+                    .options(ChatOptions.builder().temperature(temperature))
+                    .user(userContent)
+                    .call()
+                    .content();
+            if (rawContent == null || rawContent.isBlank()) {
+                return Optional.empty();
+            }
+            return Optional.of(stripMarkdownCodeFence(rawContent));
+        } catch (Exception ex) {
+            log.warn("Background JSON prompt completion failed (provider={}): {}", providerLabel, ex.getMessage());
+            return Optional.empty();
+        }
+    }
+
+    @Override
     public String providerName() {
         return providerLabel;
     }
@@ -100,6 +123,12 @@ public class SpringAiChatLlmGateway implements LlmGateway {
         try {
             parsed = objectMapper.readValue(cleanedJson, LlmStructuredReply.class);
         } catch (Exception ex) {
+            String preview = rawContent.replaceAll("\\s+", " ").trim();
+            if (preview.length() > 140) {
+                preview = preview.substring(0, 140) + "…";
+            }
+            log.warn("Failed to parse LLM JSON reply (provider={}, rawPreview={}): {}",
+                    providerLabel, preview, ex.getMessage());
             throw new LlmInvocationException(
                     LlmInvocationException.REASON_INVALID_OUTPUT,
                     "模型返回非合法 JSON 格式",

@@ -105,6 +105,30 @@ public class AgentMemoryEntity {
         return expiresAt != null && !expiresAt.toInstant().isAfter(now.toInstant());
     }
 
+    /**
+     * 语义去重命中已有记忆时刷新内容与生命周期（若从情景升级为偏好则移除过期时间）。
+     */
+    public void refreshFromExtraction(
+            String updatedContent,
+            String updatedType,
+            Long latestInteractionId,
+            OffsetDateTime now
+    ) {
+        if (updatedContent != null && !updatedContent.isBlank()) {
+            this.content = updatedContent.trim();
+        }
+        if (TYPE_PREFERENCE.equals(updatedType)) {
+            this.memoryType = TYPE_PREFERENCE;
+            this.expiresAt = null;
+        } else if (TYPE_EPISODIC.equals(this.memoryType)) {
+            this.expiresAt = now.plusDays(EPISODIC_TTL_DAYS);
+        }
+        if (latestInteractionId != null) {
+            this.sourceInteractionId = latestInteractionId;
+        }
+        this.updatedAt = now;
+    }
+
     public Long getId() {
         return id;
     }

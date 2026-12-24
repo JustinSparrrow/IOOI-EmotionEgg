@@ -24,6 +24,7 @@ from fastapi import FastAPI
 
 from asr_engine import asr_engine
 from config import LOG_FILE, MODELS_ROOT, VOICE_PRELOAD, VOICE_SERVICE_PORT, configure_logger, logger
+from embedding_engine import embedding_engine
 from routes import router
 from tts_engine import tts_engine
 
@@ -38,6 +39,7 @@ async def lifespan(_app: FastAPI):
         def _preload():
             tts_engine.warm_up()
             asr_engine.warm_up()
+            embedding_engine.warm_up()
 
         threading.Thread(target=_preload, name="voice-model-preload", daemon=True).start()
     yield

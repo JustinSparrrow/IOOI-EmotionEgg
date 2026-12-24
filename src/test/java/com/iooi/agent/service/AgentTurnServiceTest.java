@@ -19,7 +19,6 @@ import com.iooi.agent.llm.LlmInvocationException;
 import com.iooi.agent.llm.LlmProperties;
 import com.iooi.agent.llm.LlmStructuredReply;
 import com.iooi.agent.llm.LlmTurnRequest;
-import com.iooi.agent.repository.AgentMemoryRepository;
 import com.iooi.agent.repository.AgentMessageRepository;
 import com.iooi.agent.repository.AgentRunRepository;
 import com.iooi.agent.repository.AgentToolCallRepository;
@@ -55,7 +54,8 @@ class AgentTurnServiceTest {
     @Mock private AgentRunRepository runRepository;
     @Mock private AgentMessageRepository messageRepository;
     @Mock private AgentToolCallRepository toolCallRepository;
-    @Mock private AgentMemoryRepository memoryRepository;
+    @Mock private AgentMemoryService memoryService;
+    @Mock private MemoryExtractionService memoryExtractionService;
     @Mock private EmotionInteractionRepository emotionRepository;
 
     private AgentTurnService service;
@@ -73,7 +73,8 @@ class AgentTurnServiceTest {
                 runRepository,
                 messageRepository,
                 toolCallRepository,
-                memoryRepository,
+                memoryService,
+                memoryExtractionService,
                 emotionRepository
         );
     }
@@ -89,7 +90,7 @@ class AgentTurnServiceTest {
         when(userRepository.findById(42L))
                 .thenReturn(Optional.of(new UserEntity("alice", "", "hash", OffsetDateTime.now())));
         when(messageRepository.findTop6BySessionIdOrderByCreatedAtDescIdDesc(3L)).thenReturn(List.of());
-        when(memoryRepository.findActiveByUserId(eq(42L), any(), any())).thenReturn(List.of());
+        when(memoryService.recallForDialogue(eq(42L), any(), eq(5))).thenReturn(List.of());
         when(llmGateway.generateCompanionReply(any(LlmTurnRequest.class)))
                 .thenReturn(new LlmStructuredReply("太棒啦，为你开心！", "cheerful_egg", "warm", "anim_happy_jump"));
         stubCommitReturnWithId(12L);
@@ -104,11 +105,12 @@ class AgentTurnServiceTest {
         assertThat(resp.assetId()).isEqualTo("anim_happy_jump");
         assertThat(resp.reply()).isEqualTo("太棒啦，为你开心！");
 
-        // 确认外置 Prompt 模板已加载且日常闲聊未多余挂载工具
+        // 确认外置 Prompt 模板已加载、日常闲聊未多余挂载工具，且完成后异步触发长期记忆提炼
         ArgumentCaptor<LlmTurnRequest> llmCaptor = ArgumentCaptor.forClass(LlmTurnRequest.class);
         verify(llmGateway).generateCompanionReply(llmCaptor.capture());
         assertThat(llmCaptor.getValue().systemPrompt()).contains("IOOI 情绪蛋").contains("anim_happy_jump");
         assertThat(llmCaptor.getValue().toolCallbacks()).isEmpty();
+        verify(memoryExtractionService).extractAsync(eq(42L), eq(101L), eq("今天写代码跑通了，好开心！"), eq("happy"), eq("太棒啦，为你开心！"));
     }
 
     @Test
@@ -172,7 +174,7 @@ class AgentTurnServiceTest {
         when(userRepository.findById(42L))
                 .thenReturn(Optional.of(new UserEntity("alice", "", "hash", OffsetDateTime.now())));
         when(messageRepository.findTop6BySessionIdOrderByCreatedAtDescIdDesc(3L)).thenReturn(List.of());
-        when(memoryRepository.findActiveByUserId(eq(42L), any(), any())).thenReturn(List.of());
+        when(memoryService.recallForDialogue(eq(42L), any(), eq(5))).thenReturn(List.of());
         when(emotionRepository.findByUserIdOrderByOccurredAtDescIdDesc(eq(42L), any())).thenReturn(Page.empty());
 
         // 模拟模型在调用工具后发生超时，验证审计记录与降级回复均完好返回

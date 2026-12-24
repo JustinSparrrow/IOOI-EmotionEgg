@@ -2,7 +2,7 @@ package com.iooi.agent.service;
 
 import com.iooi.agent.dto.AgentTurnRequest;
 import com.iooi.agent.dto.AgentTurnResponse;
-import com.iooi.agent.entity.AgentMemoryEntity;
+import com.iooi.agent.dto.MemorySearchItemResponse;
 import com.iooi.agent.entity.AgentMessageEntity;
 import com.iooi.agent.entity.AgentRunEntity;
 import com.iooi.agent.entity.AgentToolCallEntity;
@@ -14,7 +14,6 @@ import com.iooi.agent.llm.LlmProperties;
 import com.iooi.agent.llm.LlmStructuredReply;
 import com.iooi.agent.llm.LlmTurnRequest;
 import com.iooi.agent.llm.LlmTurnRequest.HistoryMessage;
-import com.iooi.agent.repository.AgentMemoryRepository;
 import com.iooi.agent.repository.AgentMessageRepository;
 import com.iooi.agent.repository.AgentRunRepository;
 import com.iooi.agent.repository.AgentToolCallRepository;
@@ -36,7 +35,6 @@ import java.util.List;
 import java.util.Optional;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -73,7 +71,8 @@ public class AgentTurnService {
     private final AgentRunRepository runRepository;
     private final AgentMessageRepository messageRepository;
     private final AgentToolCallRepository toolCallRepository;
-    private final AgentMemoryRepository memoryRepository;
+    private final AgentMemoryService memoryService;
+    private final MemoryExtractionService memoryExtractionService;
     private final EmotionInteractionRepository emotionRepository;
 
     public AgentTurnService(
@@ -87,7 +86,8 @@ public class AgentTurnService {
             AgentRunRepository runRepository,
             AgentMessageRepository messageRepository,
             AgentToolCallRepository toolCallRepository,
-            AgentMemoryRepository memoryRepository,
+            AgentMemoryService memoryService,
+            MemoryExtractionService memoryExtractionService,
             EmotionInteractionRepository emotionRepository
     ) {
         this.emotionService = emotionService;
@@ -100,7 +100,8 @@ public class AgentTurnService {
         this.runRepository = runRepository;
         this.messageRepository = messageRepository;
         this.toolCallRepository = toolCallRepository;
-        this.memoryRepository = memoryRepository;
+        this.memoryService = memoryService;
+        this.memoryExtractionService = memoryExtractionService;
         this.emotionRepository = emotionRepository;
     }
 
@@ -144,6 +145,12 @@ public class AgentTurnService {
             AgentRunEntity savedRun = leaseManager.commitRunWithFencing(
                     lease, execution.runEntity(), userText, execution.toolAudits()
             );
+            // 正常完成且非安全护栏/限额拦截时，异步提炼长期记忆（不增加主链路耗时）
+            if (AgentRunEntity.STATUS_COMPLETED.equals(savedRun.getStatus())) {
+                memoryExtractionService.extractAsync(
+                        userId, uploaded.id(), userText, normalizedEmotion, savedRun.getReply()
+                );
+            }
             return AgentTurnResponse.fromAuditRecords(savedRun, execution.toolAudits());
         } catch (RuntimeException ex) {
             // 若在推理或回写阶段抛异常，尝试按版本号安全释放租约
@@ -205,7 +212,12 @@ public class AgentTurnService {
                 .orElse(false);
 
         List<HistoryMessage> history = loadRecentHistory(sessionId);
-        List<String> memories = memoryPaused ? List.of() : loadActiveMemories(userId, now);
+        List<String> memories = memoryPaused
+                ? List.of()
+                : memoryService.recallForDialogue(userId, userText, 5)
+                        .stream()
+                        .map(MemorySearchItemResponse::content)
+                        .toList();
 
         // Step D: 按需决定本轮是否挂载只读工具（日常闲聊不挂工具，节省 Token 与延迟）
         boolean mountTools = shouldMountTools(userText);
@@ -213,7 +225,7 @@ public class AgentTurnService {
                 ? List.of(AgentReadOnlyTools.TOOL_RECENT_EMOTIONS, AgentReadOnlyTools.TOOL_USER_MEMORIES)
                 : List.of();
         AgentReadOnlyTools toolsObj = mountTools
-                ? new AgentReadOnlyTools(userId, memoryPaused, emotionRepository, memoryRepository)
+                ? new AgentReadOnlyTools(userId, memoryPaused, emotionRepository, memoryService)
                 : null;
 
         // Step E: 从外部模板文件动态组装 System Prompt
@@ -273,13 +285,6 @@ public class AgentTurnService {
         Collections.reverse(recentDesc);
         return recentDesc.stream()
                 .map(m -> new HistoryMessage(m.getRole(), m.getContent()))
-                .toList();
-    }
-
-    private List<String> loadActiveMemories(Long userId, OffsetDateTime now) {
-        return memoryRepository.findActiveByUserId(userId, now, PageRequest.of(0, 5))
-                .stream()
-                .map(AgentMemoryEntity::getContent)
                 .toList();
     }
 

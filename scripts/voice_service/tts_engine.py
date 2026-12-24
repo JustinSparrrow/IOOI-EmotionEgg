@@ -11,8 +11,10 @@
 
 import asyncio
 from dataclasses import dataclass
+import gc
 import io
 import json
+import os
 from pathlib import Path
 import re
 import sys
@@ -27,24 +29,9 @@ from config import (
     COSYVOICE_MODEL_DIR,
     COSYVOICE_REPO_DIR,
     DEFAULT_FALLBACK_VOICE,
+    load_voice_prompts,
     logger,
 )
-
-# 统一的情绪 / 语气 -> CosyVoice 2 高表现力自然语言情绪指令映射（中英文别名全覆盖）
-_INSTRUCT_MAP = {
-    "energetic": "用非常开心、元气满满、语调轻快上扬的语气说",
-    "happy": "用非常开心、兴奋雀跃、带着笑意的语气说",
-    "empathetic": "用温柔低落、细腻心疼、轻轻叹息的语气慢速说",
-    "sad": "用非常悲伤、低落委屈、带着微微叹息和哽咽感的语气放慢语速说",
-    "bold": "用激动直率、充满干劲、提高音量的语气说",
-    "angry": "用明显生气、激动不满、加重语气的口吻快速说",
-    "cautious": "用紧张慌张、小心翼翼、语速略急的语气说",
-    "fear": "用害怕紧张、声音发紧、小心翼翼的语气说",
-    "sassy": "用微微嫌弃、傲娇吐槽、略带挑眉感的语气说",
-    "disgust": "用嫌弃无奈、撇嘴吐槽的语气说",
-    "surprise": "用非常惊讶、眼前一亮、语调突然扬起的语气说",
-    "warm": "用温和亲切自然的语气说",
-}
 
 
 @dataclass(frozen=True)
@@ -95,22 +82,51 @@ class TtsOrchestrator:
                     if path_str not in sys.path:
                         sys.path.insert(0, path_str)
 
+                # 防止 6GB 笔记本显卡 CUDA 显存碎片化
+                os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "max_split_size_mb:128")
+
+                import onnxruntime  # type: ignore
                 import torch  # type: ignore
                 from cosyvoice.cli.cosyvoice import CosyVoice2  # type: ignore
 
                 use_fp16 = torch.cuda.is_available()
                 logger.info("Loading CosyVoice2-0.5B from %s (fp16=%s) ...", COSYVOICE_MODEL_DIR, use_fp16)
-                self._cosyvoice_model = CosyVoice2(
-                    str(COSYVOICE_MODEL_DIR),
-                    load_jit=False,
-                    load_trt=False,
-                    load_vllm=False,
-                    fp16=use_fp16,
-                )
-                logger.info(
-                    "CosyVoice2-0.5B loaded successfully (sample_rate=%d)",
-                    self._cosyvoice_model.sample_rate,
-                )
+
+                # 关键显存优化（面向 6GB 显卡）：
+                # CosyVoiceFrontEnd 默认会把 speech_tokenizer_v2.onnx 挂在 CUDAExecutionProvider 上，
+                # 常驻吃掉 ~1.5~2GB 显存且从不归还 PyTorch，而合成阶段复用 `.spk.pt` 缓存时根本不会调它！
+                # 初始化阶段强制 ONNX 走 CPU，彻底释放 ~1.5~2GB 显存留给 LLM + Flow + HiFT！
+                orig_ort_session = onnxruntime.InferenceSession
+
+                def _cpu_only_ort_session(*args, **kwargs):
+                    kwargs["providers"] = ["CPUExecutionProvider"]
+                    return orig_ort_session(*args, **kwargs)
+
+                onnxruntime.InferenceSession = _cpu_only_ort_session
+                try:
+                    self._cosyvoice_model = CosyVoice2(
+                        str(COSYVOICE_MODEL_DIR),
+                        load_jit=False,
+                        load_trt=False,
+                        load_vllm=False,
+                        fp16=use_fp16,
+                    )
+                finally:
+                    onnxruntime.InferenceSession = orig_ort_session
+
+                if use_fp16:
+                    torch.cuda.empty_cache()
+                    alloc_mb = torch.cuda.memory_allocated() / (1024 * 1024)
+                    resv_mb = torch.cuda.memory_reserved() / (1024 * 1024)
+                    logger.info(
+                        "CosyVoice2-0.5B loaded successfully (sample_rate=%d, vram_alloc=%.0fMB, vram_reserved=%.0fMB)",
+                        self._cosyvoice_model.sample_rate, alloc_mb, resv_mb,
+                    )
+                else:
+                    logger.info(
+                        "CosyVoice2-0.5B loaded successfully (sample_rate=%d)",
+                        self._cosyvoice_model.sample_rate,
+                    )
                 return self._cosyvoice_model
             except Exception as exc:
                 self._cosyvoice_load_error = str(exc)
@@ -126,31 +142,47 @@ class TtsOrchestrator:
     @staticmethod
     def build_instruct(emotion: str, tone: str) -> str:
         """
-        将语气/情绪转换为 CosyVoice 2 官方指令（必须以 `<|endofprompt|>` 结尾）。
+        从外置配置 `voice_prompts.json` 动态解析语气/情绪对应的 CosyVoice 指令（支持保存即热更新）。
 
         支持三种写法：
-        1. 任意英文情绪/语气关键词（如 `sad` / `angry` / `happy` / `energetic` / `empathetic`）；
-        2. 直接填写中文自然语言指令（如 `用悲伤哭腔慢速说`、`用四川话开心说`），原样透传给 CosyVoice 2；
-        3. 未命中时按 `emotion` 兜底，默认自然亲切语气。
+        1. 任意配置文件中定义的英文情绪/语气键（如 `sad` / `angry` / `happy` / `energetic` / `empathetic`）；
+        2. 直接填写中文自然语言指令（如 `用悲伤哭腔慢速说`、`用四川话开心说`），按配置模板透传给 CosyVoice；
+        3. 未命中时按 `emotion` 兜底，最后回落到外置 `tts.default_instruct`。
         """
+        tts_cfg = load_voice_prompts().get("tts", {})
+        instruct_map = {str(k).lower(): str(v) for k, v in tts_cfg.get("instruct_map", {}).items()}
+        low_priority = {str(item).lower() for item in tts_cfg.get("low_priority_tones", [])}
+        default_instruct = str(tts_cfg.get("default_instruct", "")).strip()
+        suffix = str(tts_cfg.get("instruct_suffix", "<|endofprompt|>"))
+        zh_prefixes = tuple(str(p) for p in tts_cfg.get("zh_passthrough_prefixes", []) if p)
+        zh_template = str(tts_cfg.get("zh_tone_template", "{tone}"))
+
         raw_tone = (tone or "").strip()
         raw_emotion = (emotion or "").strip()
         t_lower = raw_tone.lower()
         e_lower = raw_emotion.lower()
 
-        # 优先匹配非默认泛化词（如用户明确把 tone 设成了 sad / angry 等，优先于 neutral）
-        if t_lower in _INSTRUCT_MAP and t_lower != "warm":
-            desc = _INSTRUCT_MAP[t_lower]
+        # 优先匹配非低优先级默认词（如用户明确把 tone 设成了 sad / angry，或检测到了明确 emotion）
+        if t_lower in instruct_map and t_lower not in low_priority:
+            desc = instruct_map[t_lower]
         elif raw_tone and any("\u4e00" <= ch <= "\u9fff" for ch in raw_tone):
-            # 用户直接在管理台输入了中文语气指令（如“悲伤低落”或“用四川话说”），直接解锁 CosyVoice 2 原生指令控制！
-            desc = raw_tone if raw_tone.startswith("用") or raw_tone.startswith("请") else f"用{raw_tone}的语气说"
-        elif e_lower in _INSTRUCT_MAP:
-            desc = _INSTRUCT_MAP[e_lower]
-        elif t_lower in _INSTRUCT_MAP:
-            desc = _INSTRUCT_MAP[t_lower]
+            # 用户直接在管理台输入了中文语气指令（如“悲伤低落”或“用四川话说”），直接解锁 CosyVoice 原生指令控制
+            if zh_prefixes and raw_tone.startswith(zh_prefixes):
+                desc = raw_tone
+            else:
+                desc = zh_template.format(tone=raw_tone)
+        elif e_lower in instruct_map and e_lower not in low_priority:
+            desc = instruct_map[e_lower]
+        elif t_lower in instruct_map:
+            desc = instruct_map[t_lower]
+        elif e_lower in instruct_map:
+            desc = instruct_map[e_lower]
         else:
-            desc = "用自然亲切的语气说"
-        return f"{desc}<|endofprompt|>"
+            desc = default_instruct
+
+        if suffix and desc.endswith(suffix):
+            return desc
+        return f"{desc}{suffix}"
 
     @staticmethod
     def speed_to_edge_rate(speed: float) -> str:
@@ -187,21 +219,23 @@ class TtsOrchestrator:
         spk_file = ref_path.with_suffix(ref_path.suffix + ".spk.pt")
         if spk_file.is_file() and int(spk_file.stat().st_mtime) >= mtime:
             try:
-                saved = torch.load(str(spk_file), map_location=model.frontend.device, weights_only=True)
+                # 声纹缓存常驻 CPU 内存（仅 ~150KB），推理时按需拷贝到 GPU，避免多声纹累积占显存
+                saved = torch.load(str(spk_file), map_location="cpu", weights_only=True)
                 if isinstance(saved, dict) and "flow_embedding" in saved and "prompt_speech_feat" in saved:
                     self._voiceprint_cache[mem_key] = saved
                     return saved, "DISK_HIT"
             except Exception as exc:
                 logger.warning("Failed to load cached voiceprint %s, re-extracting: %s", spk_file, exc)
 
-        # 首次提取：裁剪前 8 秒干声 -> 提取声纹向量 + 声学特征 -> 落盘为 .spk.pt 永久复用
+        # 首次提取：按外置配置裁剪参考干声 -> 提取声纹向量 + 声学特征 -> 落盘为 .spk.pt 永久复用
+        max_seconds = int(load_voice_prompts().get("tts", {}).get("reference_max_seconds", 8))
         prompt_wav = ensure_16k_mono_wav(
             str(ref_path),
-            cache_key=f"ref8s_{safe_cache_stem(str(ref_path))}",
-            max_seconds=8,
+            cache_key=f"ref{max_seconds}s_{safe_cache_stem(str(ref_path))}",
+            max_seconds=max_seconds,
         )
         extracted = model.frontend.frontend_zero_shot("", "", prompt_wav, model.sample_rate, "")
-        # 只持久化与说话人音色相关的张量（不锁死 instruct 文本，保证每次都能自由切换情绪！）
+        # 只持久化与说话人音色相关的 CPU 张量（不锁死 instruct 文本，保证每次都能自由切换情绪！）
         voiceprint = {
             "flow_prompt_speech_token": extracted["flow_prompt_speech_token"].detach().cpu(),
             "flow_prompt_speech_token_len": extracted["flow_prompt_speech_token_len"].detach().cpu(),
@@ -216,11 +250,8 @@ class TtsOrchestrator:
         except Exception as exc:
             logger.warning("Could not persist voiceprint cache %s: %s", spk_file, exc)
 
-        # 转回推理设备后写入内存缓存
-        device = model.frontend.device
-        device_vp = {k: v.to(device) for k, v in voiceprint.items()}
-        self._voiceprint_cache[mem_key] = device_vp
-        return device_vp, "MISS_EXTRACTED"
+        self._voiceprint_cache[mem_key] = voiceprint
+        return voiceprint, "MISS_EXTRACTED"
 
     async def extract_voiceprint_file(self, reference_audio_path: str, trace_id: str) -> Tuple[str, str]:
         """
@@ -268,18 +299,23 @@ class TtsOrchestrator:
         vp_ms = int((time.perf_counter() - t0) * 1000)
 
         instruct = self.build_instruct(emotion, tone)
-        clamped_speed = max(0.7, min(1.5, float(speed or 1.0)))
+        tts_cfg = load_voice_prompts().get("tts", {})
+        speed_min = float(tts_cfg.get("speed_min", 0.7))
+        speed_max = float(tts_cfg.get("speed_max", 1.5))
+        clamped_speed = max(speed_min, min(speed_max, float(speed or 1.0)))
 
-        # 动态注入当前情绪指令 token + 复用已缓存声纹（既 0ms 复用声纹，又能逐句切换不同情绪！）
+        # 动态注入当前情绪指令 token + 按需将 CPU 声纹拷贝到推理设备（既 0ms 复用声纹，又不长期占显存！）
+        device = model.frontend.device
+        device_vp = {k: v.to(device) for k, v in voiceprint.items()}
         instruct_token, instruct_token_len = model.frontend._extract_text_token(instruct)
         temp_spk_key = f"__iooi_cached_{trace_id}"
         model.frontend.spk2info[temp_spk_key] = {
-            **voiceprint,
+            **device_vp,
             "prompt_text": instruct_token,
             "prompt_text_len": instruct_token_len,
             # frontend_instruct2 会 pop 掉 llm_prompt_speech_token，放个空占位即可满足接口契约
-            "llm_prompt_speech_token": voiceprint["flow_prompt_speech_token"],
-            "llm_prompt_speech_token_len": voiceprint["flow_prompt_speech_token_len"],
+            "llm_prompt_speech_token": device_vp["flow_prompt_speech_token"],
+            "llm_prompt_speech_token_len": device_vp["flow_prompt_speech_token_len"],
         }
 
         logger.info(
@@ -301,6 +337,10 @@ class TtsOrchestrator:
                     chunks.append(out["tts_speech"].cpu())
         finally:
             model.frontend.spk2info.pop(temp_spk_key, None)
+            del device_vp
+            if torch.cuda.is_available():
+                gc.collect()
+                torch.cuda.empty_cache()
 
         if not chunks:
             raise RuntimeError("CosyVoice2 generated empty audio")
@@ -378,8 +418,11 @@ class TtsOrchestrator:
             except Exception as exc:
                 logger.warning("[trace=%s] Remote CosyVoice failed, falling back to edge-tts: %s", trace_id, exc)
 
-        # 3. 兜底免费 Edge-TTS（自动降级无效音色 ID）
-        requested_voice = voice_id if voice_id and "Neural" in voice_id else DEFAULT_FALLBACK_VOICE
+        # 3. 兜底免费 Edge-TTS（自动降级无效音色 ID，默认兜底音色从外置配置热读取）
+        fallback_voice = str(
+            load_voice_prompts().get("tts", {}).get("default_fallback_voice") or DEFAULT_FALLBACK_VOICE
+        )
+        requested_voice = voice_id if voice_id and "Neural" in voice_id else fallback_voice
         rate = self.speed_to_edge_rate(speed)
         pitch_hz = self.pitch_to_edge_hz(pitch)
         used_voice = requested_voice
@@ -391,12 +434,12 @@ class TtsOrchestrator:
         except Exception as exc:
             logger.warning(
                 "[trace=%s] edge-tts failed for voice=%s (%s); retrying with fallback=%s",
-                trace_id, requested_voice, exc, DEFAULT_FALLBACK_VOICE,
+                trace_id, requested_voice, exc, fallback_voice,
             )
-            if requested_voice == DEFAULT_FALLBACK_VOICE:
+            if requested_voice == fallback_voice:
                 raise
-            used_voice = DEFAULT_FALLBACK_VOICE
-            audio_bytes = await self._synthesize_edge(text, DEFAULT_FALLBACK_VOICE, rate, pitch_hz)
+            used_voice = fallback_voice
+            audio_bytes = await self._synthesize_edge(text, fallback_voice, rate, pitch_hz)
 
         if not audio_bytes:
             raise RuntimeError("edge-tts returned empty audio")
